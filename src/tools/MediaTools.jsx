@@ -1,0 +1,837 @@
+import React, { useState, useRef, useEffect } from 'react';
+import JSZip from 'jszip';
+import { Upload, Download, Play, Square, Camera, Video, Mic, Monitor } from 'lucide-react';
+import { downloadBlob, formatBytes } from '../utils/storage';
+import { encodeAnimatedGif } from '../utils/gifEncoder';
+import { generateSampleAudioFile } from '../utils/sampleGenerators';
+
+function encodeWav(audioBuffer) {
+  const numCh = audioBuffer.numberOfChannels;
+  const len = audioBuffer.length * numCh * 2;
+  const buf = new ArrayBuffer(44 + len);
+  const view = new DataView(buf);
+  const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + len, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numCh, true);
+  view.setUint32(24, audioBuffer.sampleRate, true);
+  view.setUint32(28, audioBuffer.sampleRate * numCh * 2, true);
+  view.setUint16(32, numCh * 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, len, true);
+  let off = 44;
+  for (let i = 0; i < audioBuffer.length; i++) {
+    for (let ch = 0; ch < numCh; ch++) {
+      const sample = Math.max(-1, Math.min(1, audioBuffer.getChannelData(ch)[i]));
+      view.setInt16(off, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      off += 2;
+    }
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+// ─── 1. Audio Studio (Waveform, Trim, Gain, Fade, Normalize, Mono, Reverse, Join) ──
+async function decodeAudioFileData(file) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+  return {
+    decoded,
+    meta: {
+      name: file.name,
+      size: formatBytes(file.size),
+      channels: decoded.numberOfChannels,
+      sampleRate: `${decoded.sampleRate} Hz`,
+      duration: `${decoded.duration.toFixed(2)} s`,
+    },
+  };
+}
+
+export function MediaAudioTool({ initialFile, onStatus }) {
+  const hasInitAudio = Boolean(initialFile?.type?.startsWith('audio/'));
+  const [audioUrl, setAudioUrl] = useState(() => (hasInitAudio ? URL.createObjectURL(initialFile) : null));
+  const [duration, setDuration] = useState(0);
+  const [startSec, setStartSec] = useState(0);
+  const [endSec, setEndSec] = useState(5);
+  const [gainDb, setGainDb] = useState(0);
+  const [fadeIn, setFadeIn] = useState(0);
+  const [fadeOut, setFadeOut] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [mono, setMono] = useState(false);
+  const [normalize, setNormalize] = useState(false);
+  const [reverse, setReverse] = useState(false);
+  const [audioBuf, setAudioBuf] = useState(null);
+  const [meta, setMeta] = useState(null);
+  const waveCanvasRef = useRef(null);
+  const inputRef = useRef(null);
+  const joinRef = useRef(null);
+
+  const loadAudio = async (file) => {
+    if (!file) return;
+    setAudioUrl(URL.createObjectURL(file));
+    const { decoded, meta: m } = await decodeAudioFileData(file);
+    setAudioBuf(decoded);
+    setDuration(decoded.duration);
+    setStartSec(0);
+    setEndSec(Number(decoded.duration.toFixed(2)));
+    setMeta(m);
+    onStatus?.(`Loaded ${file.name} (${decoded.duration.toFixed(2)}s, ${decoded.sampleRate} Hz)`);
+  };
+
+  useEffect(() => {
+    if (!hasInitAudio) return;
+    let cancelled = false;
+    decodeAudioFileData(initialFile).then(({ decoded, meta: m }) => {
+      if (cancelled) return;
+      setAudioBuf(decoded);
+      setDuration(decoded.duration);
+      setStartSec(0);
+      setEndSec(Number(decoded.duration.toFixed(2)));
+      setMeta(m);
+      onStatus?.(`Loaded ${initialFile.name} (${decoded.duration.toFixed(2)}s, ${decoded.sampleRate} Hz)`);
+    });
+    return () => { cancelled = true; };
+  }, [hasInitAudio, initialFile, onStatus]);
+
+  useEffect(() => {
+    if (!audioBuf || !waveCanvasRef.current) return;
+    const c = waveCanvasRef.current;
+    const ctx = c.getContext('2d');
+    c.width = 760; c.height = 120;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const ch = audioBuf.getChannelData(0);
+    const step = Math.max(1, Math.floor(ch.length / c.width));
+    ctx.fillStyle = '#3554f5';
+    for (let x = 0; x < c.width; x++) {
+      let min = 1, max = -1;
+      for (let j = 0; j < step; j++) {
+        const v = ch[x * step + j] || 0;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      const y = ((1 + min) * c.height) / 2;
+      const h = Math.max(1, ((max - min) * c.height) / 2);
+      ctx.fillRect(x, y, 1, h);
+    }
+    // Highlight trimmed region
+    if (duration > 0) {
+      const sx = (startSec / duration) * c.width;
+      const ex = (endSec / duration) * c.width;
+      ctx.fillStyle = 'rgba(246, 220, 132, 0.28)';
+      ctx.fillRect(sx, 0, Math.max(2, ex - sx), c.height);
+    }
+  }, [audioBuf, startSec, endSec, duration]);
+
+  const exportWav = () => {
+    if (!audioBuf) return;
+    const sr = audioBuf.sampleRate;
+    const sIdx = Math.max(0, Math.floor(startSec * sr));
+    const eIdx = Math.min(audioBuf.length, Math.floor(endSec * sr));
+    const srcLen = Math.max(1, eIdx - sIdx);
+    const outLen = Math.max(1, Math.floor(srcLen / speed));
+    const outCh = mono ? 1 : audioBuf.numberOfChannels;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const out = ctx.createBuffer(outCh, outLen, sr);
+    const gainLin = Math.pow(10, gainDb / 20);
+    const fadeInSamples = Math.floor(fadeIn * sr);
+    const fadeOutSamples = Math.floor(fadeOut * sr);
+
+    let peak = 0.0001;
+    for (let ch = 0; ch < outCh; ch++) {
+      const dst = out.getChannelData(ch);
+      for (let i = 0; i < outLen; i++) {
+        const srcPos = sIdx + Math.min(srcLen - 1, Math.floor(i * speed));
+        let val = 0;
+        if (mono && audioBuf.numberOfChannels > 1) {
+          for (let k = 0; k < audioBuf.numberOfChannels; k++) val += audioBuf.getChannelData(k)[srcPos];
+          val /= audioBuf.numberOfChannels;
+        } else {
+          val = audioBuf.getChannelData(ch)[srcPos];
+        }
+        val *= gainLin;
+        if (fadeInSamples > 0 && i < fadeInSamples) val *= i / fadeInSamples;
+        if (fadeOutSamples > 0 && i > outLen - fadeOutSamples) val *= (outLen - i) / fadeOutSamples;
+        dst[i] = val;
+        if (Math.abs(val) > peak) peak = Math.abs(val);
+      }
+      if (reverse) dst.reverse();
+    }
+    if (normalize && peak > 0) {
+      const normFactor = 0.98 / peak;
+      for (let ch = 0; ch < outCh; ch++) {
+        const dst = out.getChannelData(ch);
+        for (let i = 0; i < outLen; i++) dst[i] *= normFactor;
+      }
+    }
+    downloadBlob(encodeWav(out), 'edited-audio.wav');
+  };
+
+  const joinMultiple = async (fileList) => {
+    const arr = Array.from(fileList || []);
+    if (arr.length < 2) return;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const bufs = await Promise.all(arr.map(async (f) => ctx.decodeAudioData(await f.arrayBuffer())));
+    const sr = bufs[0].sampleRate;
+    const ch = Math.max(...bufs.map((b) => b.numberOfChannels));
+    const totalLen = bufs.reduce((s, b) => s + b.length, 0);
+    const out = ctx.createBuffer(ch, totalLen, sr);
+    let offset = 0;
+    for (const b of bufs) {
+      for (let c = 0; c < ch; c++) {
+        const src = b.getChannelData(Math.min(c, b.numberOfChannels - 1));
+        out.getChannelData(c).set(src, offset);
+      }
+      offset += b.length;
+    }
+    downloadBlob(encodeWav(out), 'joined-audio.wav');
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-row-actions">
+        <input ref={inputRef} type="file" accept="audio/*" hidden onChange={(e) => loadAudio(e.target.files[0])} />
+        <input ref={joinRef} type="file" accept="audio/*" multiple hidden onChange={(e) => joinMultiple(e.target.files)} />
+        <button className="jk-btn-primary" onClick={() => inputRef.current?.click()}><Upload size={14} /> Open Audio File</button>
+        <button className="jk-btn-secondary" onClick={async () => loadAudio(generateSampleAudioFile())}>Try Sample Audio</button>
+        <button className="jk-btn-secondary" onClick={() => joinRef.current?.click()}><Upload size={14} /> Join 2+ Audio Files → WAV</button>
+      </div>
+
+      {meta && (
+        <div className="jk-kv-grid">
+          {Object.entries(meta).map(([k, v]) => <div key={k} className="jk-kv-card"><span>{k}</span><strong>{v}</strong></div>)}
+        </div>
+      )}
+
+      {audioUrl && (
+        <>
+          <canvas ref={waveCanvasRef} style={{ width: '100%', height: 110, background: 'var(--surface-2)', borderRadius: 10, border: '1px solid var(--edge)' }} />
+          <audio controls src={audioUrl} style={{ width: '100%' }} />
+          <div className="jk-controls-row">
+            <div className="jk-control-group"><label>Start (s)</label><input type="number" step="0.1" className="jk-input" value={startSec} onChange={(e) => setStartSec(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>End (s)</label><input type="number" step="0.1" className="jk-input" value={endSec} onChange={(e) => setEndSec(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Volume: {gainDb} dB</label><input type="range" min={-24} max={12} value={gainDb} onChange={(e) => setGainDb(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Speed: {speed}x</label><input type="range" min={0.5} max={2} step={0.1} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Fade In: {fadeIn}s</label><input type="range" min={0} max={5} step={0.5} value={fadeIn} onChange={(e) => setFadeIn(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Fade Out: {fadeOut}s</label><input type="range" min={0} max={5} step={0.5} value={fadeOut} onChange={(e) => setFadeOut(Number(e.target.value))} /></div>
+          </div>
+          <div className="jk-row-actions">
+            <label className="jk-inline-label"><input type="checkbox" checked={mono} onChange={(e) => setMono(e.target.checked)} /> Mix to Mono</label>
+            <label className="jk-inline-label"><input type="checkbox" checked={normalize} onChange={(e) => setNormalize(e.target.checked)} /> Normalize Peak</label>
+            <label className="jk-inline-label"><input type="checkbox" checked={reverse} onChange={(e) => setReverse(e.target.checked)} /> Reverse</label>
+          </div>
+          <button className="jk-btn-success" style={{ width: 'fit-content' }} onClick={exportWav}><Download size={14} /> Export Processed WAV</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── 2. Sound Lab (Tone, Noise, Binaural, DTMF, Metronome + WAV Export) ───────
+const DTMF_FREQS = {
+  '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
+  '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
+  '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
+  '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
+};
+
+function buildNoiseBuffer(ctx, noiseType) {
+  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let lastOut = 0;
+  for (let i = 0; i < d.length; i++) {
+    const w = Math.random() * 2 - 1;
+    if (noiseType === 'brown') {
+      lastOut = (lastOut + 0.02 * w) / 1.02;
+      d[i] = lastOut * 3.5;
+    } else if (noiseType === 'pink') {
+      lastOut = 0.9 * lastOut + 0.1 * w;
+      d[i] = lastOut * 2;
+    } else {
+      d[i] = w;
+    }
+  }
+  return buf;
+}
+
+export function MediaToneTool({ preset }) {
+  const [tab, setTab] = useState(['tone', 'binaural', 'noise', 'sweep', 'dtmf', 'metronome'].includes(preset) ? preset : 'tone');
+  const [freq, setFreq] = useState(440);
+  const [sweepEnd, setSweepEnd] = useState(1200);
+  const [binauralBeat, setBinauralBeat] = useState(10);
+  const [wave, setWave] = useState('sine');
+  const [playing, setPlaying] = useState(false);
+  const [noiseType, setNoiseType] = useState('white');
+  const [noiseOn, setNoiseOn] = useState(false);
+  const [bpm, setBpm] = useState(120);
+  const [metroOn, setMetroOn] = useState(false);
+  const oscRef = useRef(null);
+  const noiseRef = useRef(null);
+  const ctxRef = useRef(null);
+
+  const getCtx = () => {
+    ctxRef.current = ctxRef.current || new (window.AudioContext || window.webkitAudioContext)();
+    return ctxRef.current;
+  };
+
+  const toggleTone = () => {
+    if (playing) {
+      oscRef.current?.forEach((o) => o.stop());
+      setPlaying(false);
+      return;
+    }
+    const ctx = getCtx();
+    if (tab === 'binaural') {
+      const merger = ctx.createChannelMerger(2);
+      const oL = ctx.createOscillator(), oR = ctx.createOscillator();
+      const g = ctx.createGain();
+      g.gain.value = 0.2;
+      oL.frequency.value = freq;
+      oR.frequency.value = freq + binauralBeat;
+      oL.connect(merger, 0, 0);
+      oR.connect(merger, 0, 1);
+      merger.connect(g).connect(ctx.destination);
+      oL.start(); oR.start();
+      oscRef.current = [oL, oR];
+    } else {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.2;
+      osc.type = wave; osc.frequency.value = freq;
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+      oscRef.current = [osc];
+    }
+    setPlaying(true);
+  };
+
+  const saveToneWav = () => {
+    const sr = 44100, dur = 3, len = sr * dur;
+    const ctx = getCtx();
+    const buf = ctx.createBuffer(1, len, sr);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      d[i] = 0.5 * Math.sin(2 * Math.PI * freq * t);
+    }
+    downloadBlob(encodeWav(buf), `tone-${freq}hz.wav`);
+  };
+
+  const toggleNoise = () => {
+    if (noiseOn) {
+      noiseRef.current?.stop();
+      setNoiseOn(false);
+      return;
+    }
+    const ctx = getCtx();
+    const buf = buildNoiseBuffer(ctx, noiseType);
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.loop = true;
+    const g = ctx.createGain(); g.gain.value = 0.12;
+    src.connect(g).connect(ctx.destination);
+    src.start();
+    noiseRef.current = src;
+    setNoiseOn(true);
+  };
+
+  const playDtmf = (key) => {
+    const [f1, f2] = DTMF_FREQS[key];
+    const ctx = getCtx();
+    const g = ctx.createGain(); g.gain.value = 0.15;
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+    o1.frequency.value = f1; o2.frequency.value = f2;
+    o1.connect(g); o2.connect(g); g.connect(ctx.destination);
+    o1.start(); o2.start();
+    o1.stop(ctx.currentTime + 0.18); o2.stop(ctx.currentTime + 0.18);
+  };
+
+  useEffect(() => {
+    if (!metroOn) return;
+    const ctx = getCtx();
+    const iv = setInterval(() => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.3, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
+      o.connect(g).connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + 0.07);
+    }, (60 / bpm) * 1000);
+    return () => clearInterval(iv);
+  }, [metroOn, bpm]);
+
+  const playSweep = () => {
+    const ctx = getCtx();
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    g.gain.value = 0.2;
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, sweepEnd), ctx.currentTime + 2.5);
+    osc.connect(g).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 2.6);
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-chip-grid">
+        {['tone', 'binaural', 'noise', 'sweep', 'dtmf', 'metronome'].map((tName) => (
+          <button key={tName} className={`jk-chip-btn ${tab === tName ? 'is-active' : ''}`} onClick={() => setTab(tName)}>{tName.toUpperCase()}</button>
+        ))}
+      </div>
+
+      {(tab === 'tone' || tab === 'binaural') && (
+        <div className="jk-panel-stack">
+          <div className="jk-row-actions">
+            {['sine', 'square', 'sawtooth', 'triangle'].map((w) => (
+              <button key={w} className={`jk-chip-btn ${wave === w ? 'is-active' : ''}`} onClick={() => setWave(w)}>{w}</button>
+            ))}
+            <button className="jk-chip-btn" onClick={() => setFreq(440)}>A4 (440)</button>
+            <button className="jk-chip-btn" onClick={() => setFreq(261.6)}>C4 (261.6)</button>
+            <button className="jk-chip-btn" onClick={() => setFreq(1000)}>1 kHz</button>
+          </div>
+          <div className="jk-row-actions">
+            <label className="jk-inline-label">Base Freq: {freq} Hz <input type="range" min={60} max={2000} value={freq} onChange={(e) => setFreq(Number(e.target.value))} /></label>
+            {tab === 'binaural' && (
+              <label className="jk-inline-label">Beat Offset: {binauralBeat} Hz <input type="range" min={1} max={40} value={binauralBeat} onChange={(e) => setBinauralBeat(Number(e.target.value))} /></label>
+            )}
+            <button className="jk-btn-primary" onClick={toggleTone}>{playing ? <Square size={14} /> : <Play size={14} />} {playing ? 'Stop' : 'Play'}</button>
+            <button className="jk-btn-secondary" onClick={saveToneWav}><Download size={14} /> Save 3s WAV</button>
+          </div>
+        </div>
+      )}
+
+      {tab === 'noise' && (
+        <div className="jk-row-actions">
+          {['white', 'pink', 'brown'].map((nt) => (
+            <button key={nt} className={`jk-chip-btn ${noiseType === nt ? 'is-active' : ''}`} onClick={() => setNoiseType(nt)}>{nt.toUpperCase()} NOISE</button>
+          ))}
+          <button className="jk-btn-primary" onClick={toggleNoise}>{noiseOn ? 'Stop Noise' : 'Play Noise'}</button>
+        </div>
+      )}
+
+      {tab === 'sweep' && (
+        <div className="jk-row-actions">
+          <label className="jk-inline-label">Start Hz: <input type="number" className="jk-input" style={{ width: 90 }} value={freq} onChange={(e) => setFreq(Number(e.target.value))} /></label>
+          <label className="jk-inline-label">End Hz: <input type="number" className="jk-input" style={{ width: 90 }} value={sweepEnd} onChange={(e) => setSweepEnd(Number(e.target.value))} /></label>
+          <button className="jk-btn-primary" onClick={playSweep}><Play size={14} /> Play 2.5s Sweep</button>
+        </div>
+      )}
+
+      {tab === 'dtmf' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 64px)', gap: 8 }}>
+          {Object.keys(DTMF_FREQS).map((k) => (
+            <button key={k} className="jk-btn-secondary" style={{ height: 48 }} onClick={() => playDtmf(k)}>{k}</button>
+          ))}
+        </div>
+      )}
+
+      {tab === 'metronome' && (
+        <div className="jk-row-actions">
+          <label className="jk-inline-label">BPM: {bpm} <input type="range" min={30} max={260} value={bpm} onChange={(e) => setBpm(Number(e.target.value))} /></label>
+          <button className="jk-btn-primary" onClick={() => setMetroOn(!metroOn)}>{metroOn ? 'Stop Metronome' : 'Start Metronome'}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── 3. Video Metadata, Frame Extractor & Thumbnail Grid ───────────────────────
+export function MediaVideoTool({ initialFile, onFileRecord, onStatus }) {
+  const hasInitVid = Boolean(initialFile?.type?.startsWith('video/'));
+  const [videoUrl, setVideoUrl] = useState(() => (hasInitVid ? URL.createObjectURL(initialFile) : null));
+  const [meta, setMeta] = useState(() => (
+    hasInitVid ? { name: initialFile.name, size: formatBytes(initialFile.size), type: initialFile.type || 'video/*' } : null
+  ));
+  const [frames, setFrames] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const videoRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const loadVid = (f) => {
+    if (!f) return;
+    setVideoUrl(URL.createObjectURL(f));
+    setFrames([]);
+    onFileRecord?.(f);
+    setMeta({ name: f.name, size: formatBytes(f.size), type: f.type || 'video/*' });
+  };
+
+  useEffect(() => {
+    if (hasInitVid) onFileRecord?.(initialFile);
+  }, [hasInitVid, initialFile, onFileRecord]);
+
+  const captureFrame = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0);
+    setFrames((f) => [...f, { url: c.toDataURL('image/png'), t: v.currentTime.toFixed(2) }]);
+  };
+
+  const generateThumbnailGrid = async (count = 8) => {
+    const v = videoRef.current;
+    if (!v || !v.duration) return;
+    setBusy(true);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const targetTime = (v.duration * (i + 0.5)) / count;
+      await new Promise((res) => {
+        const onSeek = () => { v.removeEventListener('seeked', onSeek); res(); };
+        v.addEventListener('seeked', onSeek);
+        v.currentTime = targetTime;
+      });
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      out.push({ url: c.toDataURL('image/png'), t: targetTime.toFixed(2) });
+    }
+    setFrames(out);
+    setBusy(false);
+    onStatus?.(`Extracted ${out.length} thumbnail frames`);
+  };
+
+  const downloadZip = async () => {
+    const zip = new JSZip();
+    for (let i = 0; i < frames.length; i++) {
+      const res = await fetch(frames[i].url);
+      zip.file(`frame-${i + 1}-${frames[i].t}s.png`, await res.blob());
+    }
+    downloadBlob(await zip.generateAsync({ type: 'blob' }), 'video-frames.zip');
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-row-actions">
+        <input ref={inputRef} type="file" accept="video/*" hidden onChange={(e) => loadVid(e.target.files[0])} />
+        <button className="jk-btn-primary" onClick={() => inputRef.current?.click()}><Upload size={14} /> Open Video</button>
+        {videoUrl && (
+          <>
+            <button className="jk-btn-secondary" onClick={captureFrame}><Camera size={14} /> Capture Current Frame</button>
+            <button className="jk-btn-secondary" disabled={busy} onClick={() => generateThumbnailGrid(8)}>{busy ? 'Sampling...' : 'Auto-Extract 8 Thumbnails'}</button>
+          </>
+        )}
+        {frames.length > 1 && <button className="jk-btn-success" onClick={downloadZip}><Download size={14} /> Download ZIP ({frames.length})</button>}
+      </div>
+
+      {meta && (
+        <div className="jk-kv-grid">
+          {Object.entries(meta).map(([k, v]) => <div key={k} className="jk-kv-card"><span>{k}</span><strong>{v}</strong></div>)}
+        </div>
+      )}
+
+      {videoUrl && (
+        <video
+          ref={videoRef}
+          controls
+          src={videoUrl}
+          style={{ maxHeight: 320, borderRadius: 12 }}
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            setMeta((m) => ({ ...m, resolution: `${v.videoWidth}×${v.videoHeight}`, duration: `${v.duration.toFixed(2)}s` }));
+          }}
+        />
+      )}
+
+      {frames.length > 0 && (
+        <div className="jk-pdf-thumb-grid">
+          {frames.map((fr, i) => (
+            <div key={i} className="jk-pdf-thumb-card">
+              <img src={fr.url} alt={`Frame ${i}`} />
+              <div className="jk-pdf-thumb-bar">
+                <span>{fr.t}s</span>
+                <a href={fr.url} download={`frame-${fr.t}s.png`} className="jk-icon-btn"><Download size={12} /></a>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── 4. Video Editor (Trim, Speed, Rotate/Flip, Resize, Mute -> WebM) ────────
+export function MediaVideoEditorTool({ initialFile, onStatus }) {
+  const [videoUrl, setVideoUrl] = useState(() => (initialFile?.type?.startsWith('video/') ? URL.createObjectURL(initialFile) : null));
+  const [startSec, setStartSec] = useState(0);
+  const [endSec, setEndSec] = useState(5);
+  const [duration, setDuration] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [rotate, setRotate] = useState(0);
+  const [flipH, setFlipH] = useState(false);
+  const [mute, setMute] = useState(false);
+  const [maxWidth, setMaxWidth] = useState(0);
+  const [rendering, setRendering] = useState(false);
+  const [outUrl, setOutUrl] = useState(null);
+  const videoRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const renderWebm = async () => {
+    const v = videoRef.current;
+    if (!v || !duration) return;
+    setRendering(true);
+    setOutUrl(null);
+    onStatus?.('Rendering video locally...');
+
+    const swap = rotate % 180 !== 0;
+    let w = swap ? v.videoHeight : v.videoWidth;
+    let h = swap ? v.videoWidth : v.videoHeight;
+    if (maxWidth > 0 && w > maxWidth) {
+      const s = maxWidth / w;
+      w = Math.round(w * s);
+      h = Math.round(h * s);
+    }
+
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    const stream = c.captureStream(30);
+    if (!mute && v.captureStream) {
+      try {
+        v.captureStream().getAudioTracks().forEach((tr) => stream.addTrack(tr));
+      } catch { /* fallback video-only */ }
+    }
+
+    const mr = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const chunks = [];
+    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    mr.onstop = () => {
+      setOutUrl(URL.createObjectURL(new Blob(chunks, { type: 'video/webm' })));
+      setRendering(false);
+      onStatus?.('Exported WebM video');
+    };
+
+    v.currentTime = startSec;
+    v.playbackRate = speed;
+    v.muted = true;
+    await v.play();
+    mr.start();
+
+    const drawLoop = () => {
+      if (v.currentTime >= Math.min(endSec, duration) || v.paused || v.ended) {
+        v.pause();
+        mr.stop();
+        return;
+      }
+      ctx.save();
+      ctx.clearRect(0, 0, w, h);
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate((rotate * Math.PI) / 180);
+      ctx.scale(flipH ? -1 : 1, 1);
+      const dw = swap ? h : w, dh = swap ? w : h;
+      ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+      requestAnimationFrame(drawLoop);
+    };
+    drawLoop();
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <input ref={inputRef} type="file" accept="video/*" hidden onChange={(e) => e.target.files[0] && setVideoUrl(URL.createObjectURL(e.target.files[0]))} />
+      <button className="jk-btn-primary" style={{ width: 'fit-content' }} onClick={() => inputRef.current?.click()}><Upload size={14} /> Open Video</button>
+      {videoUrl && (
+        <>
+          <video
+            ref={videoRef}
+            controls
+            src={videoUrl}
+            style={{ maxHeight: 300, borderRadius: 12 }}
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration;
+              setDuration(d);
+              setEndSec(Number(Math.min(d, 10).toFixed(2)));
+            }}
+          />
+          <div className="jk-controls-row">
+            <div className="jk-control-group"><label>Start (s)</label><input type="number" step="0.1" className="jk-input" value={startSec} onChange={(e) => setStartSec(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>End (s) / {duration.toFixed(1)}s</label><input type="number" step="0.1" className="jk-input" value={endSec} onChange={(e) => setEndSec(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Speed: {speed}x</label><input type="range" min={0.5} max={3} step={0.25} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} /></div>
+            <div className="jk-control-group">
+              <label>Rotate</label>
+              <select className="jk-select" value={rotate} onChange={(e) => setRotate(Number(e.target.value))}>
+                {[0, 90, 180, 270].map((deg) => <option key={deg} value={deg}>{deg}°</option>)}
+              </select>
+            </div>
+            <div className="jk-control-group">
+              <label>Resize Width</label>
+              <select className="jk-select" value={maxWidth} onChange={(e) => setMaxWidth(Number(e.target.value))}>
+                <option value={0}>Original</option>
+                <option value={480}>480 px</option>
+                <option value={720}>720 px</option>
+                <option value={1280}>1280 px</option>
+              </select>
+            </div>
+          </div>
+          <div className="jk-row-actions">
+            <label className="jk-inline-label"><input type="checkbox" checked={flipH} onChange={(e) => setFlipH(e.target.checked)} /> Flip Horizontal</label>
+            <label className="jk-inline-label"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Remove Audio (Mute)</label>
+          </div>
+          <div className="jk-row-actions">
+            <button className="jk-btn-primary" disabled={rendering} onClick={renderWebm}>{rendering ? 'Recording Output...' : 'Export Edited WebM'}</button>
+            {outUrl && <a href={outUrl} download="edited-video.webm" className="jk-btn-success"><Download size={14} /> Download WebM</a>}
+          </div>
+          {outUrl && <video controls src={outUrl} style={{ maxHeight: 260, borderRadius: 10 }} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── 5. Video to Animated GIF ─────────────────────────────────────────────────
+export function MediaVideoGifTool({ initialFile, onStatus }) {
+  const [videoUrl, setVideoUrl] = useState(() => (initialFile?.type?.startsWith('video/') ? URL.createObjectURL(initialFile) : null));
+  const [startSec, setStartSec] = useState(0);
+  const [durSec, setDurSec] = useState(3);
+  const [fps, setFps] = useState(8);
+  const [width, setWidth] = useState(360);
+  const [gifUrl, setGifUrl] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const videoRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const convertToGif = async () => {
+    const v = videoRef.current;
+    if (!v || !v.duration) return;
+    setBusy(true);
+    const totalFrames = Math.min(80, Math.max(2, Math.round(durSec * fps)));
+    const h = Math.max(40, Math.round((v.videoHeight / v.videoWidth) * width));
+    const c = document.createElement('canvas');
+    c.width = width; c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const frames = [];
+
+    for (let i = 0; i < totalFrames; i++) {
+      const t = Math.min(v.duration, startSec + i / fps);
+      await new Promise((res) => {
+        const onSeek = () => { v.removeEventListener('seeked', onSeek); res(); };
+        v.addEventListener('seeked', onSeek);
+        v.currentTime = t;
+      });
+      ctx.drawImage(v, 0, 0, width, h);
+      frames.push(ctx.getImageData(0, 0, width, h));
+    }
+    const blob = encodeAnimatedGif(frames, width, h, Math.round(1000 / fps));
+    setGifUrl(URL.createObjectURL(blob));
+    setBusy(false);
+    onStatus?.(`Encoded ${frames.length}-frame GIF (${formatBytes(blob.size)})`);
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <input ref={inputRef} type="file" accept="video/*" hidden onChange={(e) => e.target.files[0] && setVideoUrl(URL.createObjectURL(e.target.files[0]))} />
+      <button className="jk-btn-primary" style={{ width: 'fit-content' }} onClick={() => inputRef.current?.click()}><Upload size={14} /> Open Video</button>
+      {videoUrl && (
+        <>
+          <video ref={videoRef} controls src={videoUrl} style={{ maxHeight: 260, borderRadius: 10 }} />
+          <div className="jk-controls-row">
+            <div className="jk-control-group"><label>Start (s)</label><input type="number" step="0.5" className="jk-input" value={startSec} onChange={(e) => setStartSec(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Duration (s)</label><input type="number" min={1} max={10} className="jk-input" value={durSec} onChange={(e) => setDurSec(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>FPS: {fps}</label><input type="range" min={3} max={15} value={fps} onChange={(e) => setFps(Number(e.target.value))} /></div>
+            <div className="jk-control-group"><label>Width (px)</label><input type="number" className="jk-input" value={width} onChange={(e) => setWidth(Number(e.target.value))} /></div>
+          </div>
+          <div className="jk-row-actions">
+            <button className="jk-btn-primary" disabled={busy} onClick={convertToGif}>{busy ? 'Encoding GIF...' : 'Convert Video to GIF'}</button>
+            {gifUrl && <a href={gifUrl} download="video.gif" className="jk-btn-success"><Download size={14} /> Download GIF</a>}
+          </div>
+          {gifUrl && <img src={gifUrl} alt="Video GIF" style={{ maxWidth: 400, borderRadius: 12, border: '1px solid var(--edge)' }} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── 6. Screen, Webcam & Voice Capture Studio ─────────────────────────────────
+export function MediaCaptureTool() {
+  const [recMode, setRecMode] = useState(null); // 'screen' | 'webcam' | 'voice' | 'photo'
+  const [outUrl, setOutUrl] = useState(null);
+  const [outKind, setOutKind] = useState('video');
+  const [err, setErr] = useState('');
+  const previewRef = useRef(null);
+  const recRef = useRef(null);
+  const streamRef = useRef(null);
+
+  const stopAll = () => {
+    recRef.current?.stop();
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    setRecMode(null);
+  };
+
+  const startCapture = async (kind) => {
+    setErr('');
+    setOutUrl(null);
+    try {
+      const stream =
+        kind === 'screen' ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+        : kind === 'voice' ? await navigator.mediaDevices.getUserMedia({ audio: true })
+        : await navigator.mediaDevices.getUserMedia({ video: true, audio: kind === 'webcam' });
+      streamRef.current = stream;
+      if (previewRef.current && kind !== 'voice') {
+        previewRef.current.srcObject = stream;
+        previewRef.current.play();
+      }
+      setRecMode(kind);
+      if (kind === 'photo') return;
+
+      const mime = kind === 'voice' ? 'audio/webm' : 'video/webm';
+      const mr = new MediaRecorder(stream, { mimeType: mime });
+      const chunks = [];
+      mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      mr.onstop = () => {
+        setOutKind(kind === 'voice' ? 'audio' : 'video');
+        setOutUrl(URL.createObjectURL(new Blob(chunks, { type: mime })));
+      };
+      mr.start();
+      recRef.current = mr;
+    } catch (e) {
+      setErr(e.message || 'Permission denied or device unavailable.');
+    }
+  };
+
+  const snapWebcamPhoto = () => {
+    const v = previewRef.current;
+    if (!v) return;
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth || 640; c.height = v.videoHeight || 480;
+    c.getContext('2d').drawImage(v, 0, 0);
+    setOutKind('image');
+    setOutUrl(c.toDataURL('image/png'));
+    stopAll();
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-row-actions">
+        <button className="jk-btn-primary" disabled={!!recMode} onClick={() => startCapture('screen')}><Monitor size={14} /> Record Screen</button>
+        <button className="jk-btn-secondary" disabled={!!recMode} onClick={() => startCapture('webcam')}><Video size={14} /> Record Webcam</button>
+        <button className="jk-btn-secondary" disabled={!!recMode} onClick={() => startCapture('photo')}><Camera size={14} /> Webcam Photo</button>
+        <button className="jk-btn-secondary" disabled={!!recMode} onClick={() => startCapture('voice')}><Mic size={14} /> Record Voice</button>
+        {recMode === 'photo' && <button className="jk-btn-success" onClick={snapWebcamPhoto}><Camera size={14} /> Snap Photo</button>}
+        {recMode && recMode !== 'photo' && <button className="jk-btn-ink" onClick={stopAll}><Square size={14} /> Stop Recording</button>}
+      </div>
+      {err && <div className="jk-alert-error">{err}</div>}
+      <video ref={previewRef} muted playsInline style={{ display: recMode && recMode !== 'voice' ? 'block' : 'none', maxHeight: 300, borderRadius: 12 }} />
+      {outUrl && outKind === 'video' && (
+        <div className="jk-panel-stack">
+          <video controls src={outUrl} style={{ maxHeight: 300, borderRadius: 12 }} />
+          <a href={outUrl} download="recording.webm" className="jk-btn-success" style={{ width: 'fit-content' }}><Download size={14} /> Download WebM</a>
+        </div>
+      )}
+      {outUrl && outKind === 'audio' && (
+        <div className="jk-panel-stack">
+          <audio controls src={outUrl} />
+          <a href={outUrl} download="voice-memo.webm" className="jk-btn-success" style={{ width: 'fit-content' }}><Download size={14} /> Download Audio</a>
+        </div>
+      )}
+      {outUrl && outKind === 'image' && (
+        <div className="jk-panel-stack">
+          <img src={outUrl} alt="Webcam snap" style={{ maxHeight: 300, borderRadius: 12, objectFit: 'contain' }} />
+          <a href={outUrl} download="webcam-photo.png" className="jk-btn-success" style={{ width: 'fit-content' }}><Download size={14} /> Download PNG</a>
+        </div>
+      )}
+    </div>
+  );
+}
