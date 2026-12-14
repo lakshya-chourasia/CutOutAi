@@ -413,7 +413,7 @@ export default function App() {
           {route.page === 'about' && <AboutView />}
 
           {route.page === 'tool' && activeTool && (
-            <ToolShell
+            <ToolShell key={activeTool.id}
               tool={activeTool}
               isFavorite={favorites.includes(activeTool.id)}
               onToggleFavorite={toggleFavorite}
