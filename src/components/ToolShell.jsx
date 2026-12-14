@@ -1,3 +1,6 @@
+import ToolRenderer from '../tools/ToolRenderer';
+import { companions } from '../data/companions';
+import { TOOL_MAP } from '../data/toolsCatalog';
 import React, { useState, useRef, useEffect } from 'react';
 import { Star, Layers, ArrowRight, Link2 } from 'lucide-react';
 import { CATEGORIES, CATEGORY_MAP, TOOLS, t } from '../data/toolsCatalog';
@@ -13,6 +16,8 @@ export default function ToolShell({
   statusText,
   children,
 }) {
+  const [paired, setPaired] = useState(false);
+  const [secondaryStatus, setSecondaryStatus] = useState('');
   const [relatedOpen, setRelatedOpen] = useState(false);
   const relRef = useRef(null);
   const cat = CATEGORY_MAP[tool.category];
@@ -27,6 +32,7 @@ export default function ToolShell({
     return () => document.removeEventListener('mousedown', onDown);
   }, []);
 
+  const companion = TOOL_MAP[companions[tool.id]];
   const related = TOOLS.filter(
     (item) => item.id !== tool.id && item.category === tool.category
   ).slice(0, 6);
@@ -115,13 +121,34 @@ export default function ToolShell({
             <span>{cat?.name}</span>
           </span>
           <span className="jk-meta-sep" aria-hidden="true">·</span>
-          <span className="jk-hero-local-note">
-            Everything runs locally · zero uploads
-          </span>
+          {companion && (
+            <button type="button" className="jk-chip-btn" aria-expanded={paired}
+              title={companion.desc} onClick={() => {
+                setPaired(!paired);
+                setSecondaryStatus('');
+              }}>
+              {paired ? 'Close' : 'Work alongside'} {companion.name}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="jk-tool-workspace">{children}</div>
+      <div className={paired ? 'paired-workspace' : undefined}>
+        <div className="jk-tool-workspace">{children}</div>
+        {paired && companion && (
+          <section className="jk-tool-workspace" aria-label={companion.name} data-cat={companion.category}>
+            <header className="jk-row-actions">
+              <h2>{companion.name}</h2>
+              <a className="jk-chip-btn" href={`#tool/${companion.id}`} target="_blank" rel="noopener noreferrer">
+                Open separately
+              </a>
+            </header>
+            <p className="jk-muted" style={{ marginBlock: 12 }}>{companion.desc}</p>
+            <ToolRenderer tool={companion} onStatus={setSecondaryStatus} />
+            <small role="status">{secondaryStatus}</small>
+          </section>
+        )}
+      </div>
 
       <div className="jk-tool-statusbar">
         <span>{statusText || 'Ready'}</span>
