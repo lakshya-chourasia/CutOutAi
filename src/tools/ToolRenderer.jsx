@@ -1,3 +1,8 @@
+import Calculator from './Calculator';
+import { calculators } from '../utils/calculators';
+import TextMetrics from './TextMetrics';
+import QuickText from './QuickText';
+import { supportsAction } from '../utils/textActions';
 import React from 'react';
 import { CutOutBgRemover, CutOutPdfConverter } from './CutOutTools';
 import PhotoEditorPro from './PhotoEditorPro';
@@ -53,7 +58,6 @@ import {
 } from './DeveloperTools';
 import {
   TextMarkdownTool,
-  TextAnalyzerTool,
   TextCleanerTool,
   TextCaseTool,
   TextExtractTool,
@@ -118,6 +122,7 @@ import {
 
 export default function ToolRenderer({ tool, initialFile, initialText, onFileRecord, onStatus, onSendToTool }) {
   const props = {
+    toolId: tool.id,
     initialFile,
     initialText,
     preset: tool.preset,
@@ -126,6 +131,24 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     onSendToTool,
   };
 
+  if (Object.hasOwn(calculators, tool.id)) {
+    return <>
+      <Calculator key={tool.id} config={calculators[tool.id]} />
+      <details style={{ marginTop: 16 }}>
+        <summary>More calculations and tools</summary>
+        <StandardTool tool={tool} props={props} />
+      </details>
+    </>;
+  }
+
+  if (supportsAction(tool.id)) {
+    return <QuickText key={tool.id} id={tool.id} initialText={props.initialText} />;
+  }
+
+  return <StandardTool tool={tool} props={props} />;
+}
+
+function StandardTool({ tool, props }) {
   switch (tool.engine) {
     case 'cutout-bg': return <CutOutBgRemover {...props} />;
     case 'cutout-pdf': return <CutOutPdfConverter {...props} />;
@@ -198,7 +221,7 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     case 'dev-jwt-signer': return <JwtSignerTool {...props} />;
 
     case 'text-markdown': return <TextMarkdownTool {...props} />;
-    case 'text-analyzer': return <TextAnalyzerTool {...props} />;
+    case 'text-analyzer': return <TextMetrics key={tool.id} id={tool.id} initialText={props.initialText} />;
     case 'text-cleaner': return <TextCleanerTool {...props} />;
     case 'text-case': return <TextCaseTool {...props} />;
     case 'text-extract': return <TextExtractTool {...props} />;

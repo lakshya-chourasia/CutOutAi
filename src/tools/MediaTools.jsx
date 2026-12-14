@@ -51,19 +51,19 @@ async function decodeAudioFileData(file) {
   };
 }
 
-export function MediaAudioTool({ initialFile, onStatus }) {
+export function MediaAudioTool({ toolId, initialFile, onStatus }) {
   const hasInitAudio = Boolean(initialFile?.type?.startsWith('audio/'));
   const [audioUrl, setAudioUrl] = useState(() => (hasInitAudio ? URL.createObjectURL(initialFile) : null));
   const [duration, setDuration] = useState(0);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(5);
   const [gainDb, setGainDb] = useState(0);
-  const [fadeIn, setFadeIn] = useState(0);
-  const [fadeOut, setFadeOut] = useState(0);
+  const [fadeIn, setFadeIn] = useState(toolId === 'audio-fade-in-out' ? 0.5 : 0);
+  const [fadeOut, setFadeOut] = useState(toolId === 'audio-fade-in-out' ? 0.5 : 0);
   const [speed, setSpeed] = useState(1);
-  const [mono, setMono] = useState(false);
-  const [normalize, setNormalize] = useState(false);
-  const [reverse, setReverse] = useState(false);
+  const [mono, setMono] = useState(toolId === 'stereo-mono');
+  const [normalize, setNormalize] = useState(toolId === 'normalize-audio');
+  const [reverse, setReverse] = useState(toolId === 'reverse-audio');
   const [audioBuf, setAudioBuf] = useState(null);
   const [meta, setMeta] = useState(null);
   const waveCanvasRef = useRef(null);
@@ -649,7 +649,7 @@ async function generateSampleVideoFile() {
   });
 }
 
-export function MediaVideoEditorTool({ initialFile, onFileRecord, onStatus }) {
+export function MediaVideoEditorTool({ toolId, initialFile, onFileRecord, onStatus }) {
   const [sourceFile, setSourceFile] = useState(() => (initialFile?.type?.startsWith('video/') ? initialFile : null));
   const [videoUrl, setVideoUrl] = useState(() => (initialFile?.type?.startsWith('video/') ? URL.createObjectURL(initialFile) : null));
   const [startSec, setStartSec] = useState(0);
@@ -660,12 +660,15 @@ export function MediaVideoEditorTool({ initialFile, onFileRecord, onStatus }) {
   const [rotate, setRotate] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
-  const [aspectCrop, setAspectCrop] = useState('original');
+  const [aspectCrop, setAspectCrop] = useState(toolId === 'crop-video' ? '1:1' : 'original');
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
   const [grayscale, setGrayscale] = useState(0);
-  const [mute, setMute] = useState(false);
-  const [maxWidth, setMaxWidth] = useState(0);
+  const [mute, setMute] = useState(toolId === 'remove-audio-video');
+  const [maxWidth, setMaxWidth] = useState(() => ({
+    'compress-video': 720,
+    'resize-video': 1280,
+  })[toolId] ?? 0);
   const [rendering, setRendering] = useState(false);
   const [progress, setProgress] = useState(0);
   const [generatingSample, setGeneratingSample] = useState(false);

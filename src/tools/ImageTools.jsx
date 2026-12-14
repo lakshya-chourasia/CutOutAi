@@ -959,10 +959,10 @@ export function ImageChromaTool({ initialFile, preset, onFileRecord, onStatus })
 }
 
 // ─── 5. Blur & Pixelate Redact Image ──────────────────────────────────────────
-export function ImageRedactTool({ initialFile, onFileRecord }) {
+export function ImageRedactTool({ toolId, initialFile, onFileRecord }) {
   const hasInitImg = Boolean(initialFile?.type?.startsWith('image/'));
   const [imgSrc, setImgSrc] = useState(() => (hasInitImg ? URL.createObjectURL(initialFile) : null));
-  const [mode, setMode] = useState('pixelate'); // blur | pixelate | black
+  const [mode, setMode] = useState(toolId === 'blur-redact' ? 'blur' : 'pixelate'); // blur | pixelate | black
   const [boxes, setBoxes] = useState([]);
   const [dragBox, setDragBox] = useState(null);
   const canvasRef = useRef(null);

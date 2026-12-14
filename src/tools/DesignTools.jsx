@@ -532,8 +532,8 @@ function makeColorBlindSampleDataUrl() {
   return c.toDataURL('image/png');
 }
 
-export function DesignA11yTool({ preset, initialFile, onFileRecord, onStatus }) {
-  const [tab, setTab] = useState(preset === 'cb' ? 'cb' : 'contrast');
+export function DesignA11yTool({ toolId, preset, initialFile, onFileRecord, onStatus }) {
+  const [tab, setTab] = useState(['type-scale', 'golden-ratio-calc', 'font-preview', 'font-pairing'].includes(toolId) ? 'type' : preset === 'cb' ? 'cb' : 'contrast');
   const [fg, setFg] = useState('#f8fafc');
   const [bg, setBg] = useState('#0e0e1a');
   const [cbMode, setCbMode] = useState('deuteranopia');

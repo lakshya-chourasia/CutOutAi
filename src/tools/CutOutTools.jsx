@@ -1,3 +1,4 @@
+import { applyMask } from '../utils/cutout';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
@@ -34,13 +35,7 @@ const PDF_CONVERSION_OPTIONS = [
 ];
 
 // ─── In-Memory Smart Cutout Engine (Border Flood-Fill + Chroma Key + Feather + Despill) ───
-async function computeCutoutImageData(imgEl, {
-  mode = 'auto',
-  keyHex = '#00b140',
-  tolerance = 46,
-  feather = 22,
-  despill = 28,
-}) {
+function computeCutoutImageData(imgEl, options) {
   const maxDim = 1600;
   const scale = Math.min(1, maxDim / Math.max(imgEl.width, imgEl.height));
   const w = Math.max(1, Math.round(imgEl.width * scale));
@@ -52,145 +47,7 @@ async function computeCutoutImageData(imgEl, {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(imgEl, 0, 0, w, h);
   const imgData = ctx.getImageData(0, 0, w, h);
-  const data = imgData.data;
-
-  const parseHex = (hx) => {
-    const clean = (hx || '#00b140').replace('#', '');
-    return [
-      parseInt(clean.slice(0, 2), 16) || 0,
-      parseInt(clean.slice(2, 4), 16) || 177,
-      parseInt(clean.slice(4, 6), 16) || 64,
-    ];
-  };
-
-  if (mode === 'chroma') {
-    const [kr, kg, kb] = parseHex(keyHex);
-    const maxTol = tolerance + feather;
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const dist = Math.sqrt((r - kr) ** 2 + (g - kg) ** 2 + (b - kb) ** 2);
-      if (dist <= tolerance) {
-        data[i + 3] = 0;
-      } else if (dist <= maxTol) {
-        const ratio = (dist - tolerance) / Math.max(1, feather);
-        data[i + 3] = Math.round(data[i + 3] * ratio);
-        if (despill > 0) {
-          const factor = (1 - ratio) * (despill / 100);
-          data[i] = Math.max(0, Math.round(r - (kr - 128) * factor * 0.35));
-          data[i + 1] = Math.max(0, Math.round(g - (kg - 128) * factor * 0.35));
-          data[i + 2] = Math.max(0, Math.round(b - (kb - 128) * factor * 0.35));
-        }
-      }
-    }
-    return { imgData, w, h };
-  }
-
-  // Auto Border Flood-Fill (or global border-palette removal for 'studio')
-  const samples = [];
-  const stepX = Math.max(1, Math.floor(w / 12));
-  const stepY = Math.max(1, Math.floor(h / 12));
-  for (let x = 0; x < w; x += stepX) {
-    samples.push((0 * w + x) * 4, ((h - 1) * w + x) * 4);
-  }
-  for (let y = 0; y < h; y += stepY) {
-    samples.push((y * w + 0) * 4, (y * w + (w - 1)) * 4);
-  }
-  const refColors = samples.map((idx) => [data[idx], data[idx + 1], data[idx + 2]]);
-  const avgBg = refColors.reduce(
-    (acc, c) => [acc[0] + c[0] / refColors.length, acc[1] + c[1] / refColors.length, acc[2] + c[2] / refColors.length],
-    [0, 0, 0]
-  );
-
-  const minDistToBg = (r, g, b) => {
-    let best = 999;
-    for (let i = 0; i < refColors.length; i++) {
-      const dr = r - refColors[i][0];
-      const dg = g - refColors[i][1];
-      const db = b - refColors[i][2];
-      const d = Math.sqrt(dr * dr + dg * dg + db * db);
-      if (d < best) best = d;
-    }
-    return best;
-  };
-
-  const maxTol = tolerance + feather;
-  if (mode === 'global') {
-    for (let i = 0; i < data.length; i += 4) {
-      const d = minDistToBg(data[i], data[i + 1], data[i + 2]);
-      if (d <= tolerance) data[i + 3] = 0;
-      else if (d <= maxTol) data[i + 3] = Math.round(data[i + 3] * ((d - tolerance) / Math.max(1, feather)));
-    }
-    return { imgData, w, h };
-  }
-
-  const visited = new Uint8Array(w * h);
-  const bgMask = new Uint8Array(w * h);
-  const queue = new Int32Array(w * h);
-  let head = 0;
-  let tail = 0;
-
-  const trySeed = (x, y) => {
-    const pos = y * w + x;
-    if (visited[pos]) return;
-    const i = pos * 4;
-    if (minDistToBg(data[i], data[i + 1], data[i + 2]) <= maxTol) {
-      visited[pos] = 1;
-      queue[tail++] = pos;
-    }
-  };
-
-  for (let x = 0; x < w; x++) {
-    trySeed(x, 0);
-    trySeed(x, h - 1);
-  }
-  for (let y = 0; y < h; y++) {
-    trySeed(0, y);
-    trySeed(w - 1, y);
-  }
-
-  while (head < tail) {
-    const pos = queue[head++];
-    bgMask[pos] = 1;
-    const x = pos % w;
-    const y = (pos - x) / w;
-    const neighbors = [
-      x > 0 ? pos - 1 : -1,
-      x < w - 1 ? pos + 1 : -1,
-      y > 0 ? pos - w : -1,
-      y < h - 1 ? pos + w : -1,
-    ];
-    for (let n = 0; n < 4; n++) {
-      const np = neighbors[n];
-      if (np < 0 || visited[np]) continue;
-      const ni = np * 4;
-      if (minDistToBg(data[ni], data[ni + 1], data[ni + 2]) <= maxTol) {
-        visited[np] = 1;
-        queue[tail++] = np;
-      }
-    }
-  }
-
-  for (let pos = 0; pos < w * h; pos++) {
-    if (!bgMask[pos]) continue;
-    const i = pos * 4;
-    const d = minDistToBg(data[i], data[i + 1], data[i + 2]);
-    if (d <= tolerance) {
-      data[i + 3] = 0;
-    } else {
-      const ratio = Math.min(1, Math.max(0, (d - tolerance) / Math.max(1, feather)));
-      data[i + 3] = Math.round(data[i + 3] * ratio);
-      if (despill > 0) {
-        const pull = (1 - ratio) * (despill / 100) * 0.4;
-        data[i] = Math.max(0, Math.min(255, Math.round(data[i] - (avgBg[0] - 128) * pull)));
-        data[i + 1] = Math.max(0, Math.min(255, Math.round(data[i + 1] - (avgBg[1] - 128) * pull)));
-        data[i + 2] = Math.max(0, Math.min(255, Math.round(data[i + 2] - (avgBg[2] - 128) * pull)));
-      }
-    }
-  }
-
-  return { imgData, w, h };
+  return applyMask(imgData, w, h, options);
 }
 
 // ─── 1. 100% In-Memory Background Remover Studio ─────────────────────────────
@@ -257,7 +114,14 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
     ctx.drawImage(fgCanvas, 0, 0);
   }, [bgType, solidColor, gradA, gradB, blurAmt]);
 
-  const runCutout = useCallback(async (srcUrl = originalSrc) => {
+  // Background changes redraw the current mask, preserving manual corrections.
+  const compositeRef = useRef(renderComposite);
+  useEffect(() => { compositeRef.current = renderComposite; }, [renderComposite]);
+  const request = useRef(0);
+  const [revision, setRevision] = useState(0);
+  const [dimensions, setDimensions] = useState('');
+
+  const runCutout = useCallback(async (srcUrl, id) => {
     if (!srcUrl) return;
     const img = await new Promise((resolve, reject) => {
       const el = new Image();
@@ -266,9 +130,10 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
       el.onerror = reject;
       el.src = srcUrl;
     });
+    if (id !== request.current) return;
     imgRef.current = img;
 
-    const { imgData, w, h } = await computeCutoutImageData(img, {
+    const { imgData, w, h } = computeCutoutImageData(img, {
       mode: engineMode,
       keyHex,
       tolerance,
@@ -289,28 +154,34 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
     maskCanvasRef.current = fgC;
 
     setHasEdits(false);
-    renderComposite();
+    compositeRef.current();
+    setDimensions(`${w} × ${h} px${img.width > w || img.height > h ? " (resized)" : ""}`);
     onStatus?.(`Cutout ready (${w}×${h}px · 100% in memory)`);
-  }, [originalSrc, engineMode, keyHex, tolerance, feather, despill, renderComposite, onStatus]);
+  }, [engineMode, keyHex, tolerance, feather, despill, onStatus]);
 
   useEffect(() => {
     if (hasInitImg) onFileRecord?.(initialFile);
   }, [hasInitImg, initialFile, onFileRecord]);
 
   useEffect(() => {
-    if (originalSrc) {
-      let active = true;
-      Promise.resolve().then(() => {
-        if (active) runCutout(originalSrc);
+    if (!originalSrc) return;
+    const id = ++request.current;
+    const timer = setTimeout(() => {
+      runCutout(originalSrc, id).catch(() => {
+        if (request.current !== id) return;
+        emitToast('Unable to open this image. Try a PNG or JPEG.', 'error');
+        setOriginalSrc(null);
       });
-      return () => { active = false; };
-    }
-    return undefined;
-  }, [originalSrc, runCutout]);
+    }, 80);
+    return () => {
+      clearTimeout(timer);
+      request.current++;
+    };
+  }, [originalSrc, runCutout, revision]);
 
   useEffect(() => {
     renderComposite();
-  }, [renderComposite]);
+  }, [renderComposite, compare]);
 
   const loadFile = (file) => {
     if (!file || !file.type.startsWith('image/')) return;
@@ -370,7 +241,7 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
   const handleDownload = async (mime = 'image/png') => {
     const b = await exportBlob(mime);
     if (!b) return;
-    const ext = mime === 'image/webp' ? 'webp' : 'png';
+    const ext = b.type === 'image/webp' ? 'webp' : 'png';
     downloadBlob(b, `${fileName}-cutout.${ext}`);
     emitToast(`Saved ${fileName}-cutout.${ext}`, 'success');
   };
@@ -443,21 +314,14 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
                 ref={displayCanvasRef}
                 style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }}
               />
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  width: `${splitPos}%`,
-                  overflow: 'hidden',
-                  borderRight: '2px solid var(--yellow)',
-                }}
-              >
-                <img
-                  src={originalSrc}
-                  alt="Original"
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                />
-              </div>
+              <img
+                src={originalSrc}
+                alt="Original"
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%',
+                  objectFit: 'contain', clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
+              />
+              <span aria-hidden="true" style={{ position: 'absolute', top: 0, bottom: 0,
+                left: `${splitPos}%`, width: 2, background: 'white', boxShadow: '0 0 4px #0008' }} />
             </div>
           ) : (
             <canvas
@@ -503,7 +367,7 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
         {compare && (
           <label className="jk-inline-label">
             Split: {splitPos}%
-            <input type="range" min={5} max={95} value={splitPos} onChange={(e) => setSplitPos(Number(e.target.value))} style={{ flex: 1 }} />
+            <input type="range" min={0} max={100} value={splitPos} onChange={(e) => setSplitPos(Number(e.target.value))} style={{ flex: 1 }} />
           </label>
         )}
 
@@ -601,6 +465,7 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
         )}
 
         <div className="jk-btn-stack" style={{ marginTop: 6 }}>
+          <small aria-live="polite">Export · {dimensions || "Preparing image…"}</small>
           <button className="jk-btn-primary" onClick={() => handleDownload('image/png')}>
             <Download size={15} /> Download PNG
           </button>
@@ -622,7 +487,7 @@ export function CutOutBgRemover({ initialFile, onFileRecord, onStatus, onSendToT
           )}
           <div className="jk-row-actions">
             {hasEdits && (
-              <button className="jk-btn-secondary" style={{ flex: 1 }} onClick={() => runCutout(originalSrc)}>
+              <button className="jk-btn-secondary" style={{ flex: 1 }} onClick={() => setRevision(v => v + 1)}>
                 <RotateCcw size={13} /> Reset Brush
               </button>
             )}

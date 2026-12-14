@@ -393,6 +393,9 @@ function generateIdsList(idType, total) {
   for (let i = 0; i < Math.min(100, Math.max(1, total)); i++) {
     if (idType === 'uuid4') {
       out.push(crypto.randomUUID());
+    } else if (idType === 'base64') {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      out.push(btoa(String.fromCharCode(...bytes)));
     } else if (idType === 'nanoid') {
       const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
       const arr = crypto.getRandomValues(new Uint8Array(21));
@@ -405,10 +408,16 @@ function generateIdsList(idType, total) {
   return out;
 }
 
-export function DevIdsTool() {
+export function DevIdsTool({ toolId }) {
+  const initialType = ({
+    'nanoid-generator': 'nanoid',
+    'random-hex-gen': 'hex',
+    'random-base64-gen': 'base64',
+    'secret-key-gen': 'base64',
+  })[toolId] ?? 'uuid4';
   const [count, setCount] = useState(5);
-  const [type, setType] = useState('uuid4');
-  const [ids, setIds] = useState(() => generateIdsList('uuid4', 5));
+  const [type, setType] = useState(initialType);
+  const [ids, setIds] = useState(() => generateIdsList(initialType, 5));
 
   const generate = (nextType = type, nextCount = count) => {
     setIds(generateIdsList(nextType, nextCount));
@@ -417,7 +426,7 @@ export function DevIdsTool() {
   return (
     <div className="jk-panel-stack">
       <div className="jk-row-actions">
-        {['uuid4', 'nanoid', 'hex'].map((t) => (
+        {['uuid4', 'nanoid', 'hex', 'base64'].map((t) => (
           <button
             key={t}
             className={`jk-chip-btn ${type === t ? 'is-active' : ''}`}
@@ -871,12 +880,17 @@ export function DevPlaygroundTool() {
 }
 
 // ─── 12. 100% In-Memory API Request Builder, Snippet Generator & Dry-Run ──────
-export function DevHttpTool({ initialText }) {
+export function DevHttpTool({ toolId, initialText }) {
   const [url, setUrl] = useState(initialText || 'https://api.example.com/v1/items?limit=25');
   const [method, setMethod] = useState('POST');
   const [headersText, setHeadersText] = useState('Accept: application/json\nContent-Type: application/json\nAuthorization: Bearer <TOKEN>');
   const [bodyText, setBodyText] = useState('{\n  "name": "CutOutAI Studio",\n  "local": true\n}');
-  const [snippetTab, setSnippetTab] = useState('curl');
+  const [snippetTab, setSnippetTab] = useState(() => ({
+    'axios-generator': 'axios',
+    'fetch-generator': 'fetch',
+    'httpie-generator': 'httpie',
+    'curl-converter': 'fetch',
+  })[toolId] ?? 'curl');
   const [dryRun, setDryRun] = useState(null);
 
   const parsedHeaders = useMemo(() => {

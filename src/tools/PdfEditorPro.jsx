@@ -129,10 +129,10 @@ async function parsePdfFilesToPages(fileList) {
   return { loaded, failed, detectedFields, firstRawBytes };
 }
 
-export default function PdfEditorPro({ initialFile, onFileRecord, onStatus }) {
+export default function PdfEditorPro({ toolId, initialFile, onFileRecord, onStatus }) {
   const [pages, setPages] = useState([]);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [tool, setTool] = useState('pen');
+  const [tool, setTool] = useState(toolId === 'add-date-pdf' ? 'text' : 'pen');
   const [zoom, setZoom] = useState(100);
   const [searchTerm, setSearchTerm] = useState('');
 

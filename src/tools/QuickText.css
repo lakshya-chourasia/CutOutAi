@@ -1,0 +1,8 @@
+.quick-text { display:grid; gap:16px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.qt-panes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:14px; }
+.qt-panes label { display:grid; gap:10px; min-width:0; font-weight:600; }
+.qt-panes textarea { font:14px/1.65 var(--font-mono); resize:vertical; width:100%; min-height:clamp(180px,34vh,420px); padding:16px; color:var(--ink); border:1px solid var(--edge); border-radius:14px; background:var(--surface); }
+.qt-panes textarea:read-only { background:var(--surface-2); }
+.quick-text .jk-row-actions { flex-wrap:wrap; align-items:center; }
+.quick-text small { margin-right:auto; color:var(--ink-3); }
+.quick-text button:disabled { opacity:.5; cursor:default; }

@@ -88,12 +88,20 @@ Zoya,Marketing,84000,Pune
 Aarav,Engineering,125000,Bengaluru
 Noah,Design,102000,Bengaluru`;
 
-export function CsvStudioTool({ initialFile, initialText, onFileRecord, onStatus }) {
+export function CsvStudioTool({ toolId, initialFile, initialText, onFileRecord, onStatus }) {
   const [raw, setRaw] = useState(initialText || SAMPLE_CSV);
   const [fileName, setFileName] = useState(() => initialFile?.name || 'sample.csv');
   const [delimOverride, setDelimOverride] = useState('auto');
   const [history, setHistory] = useState([]);
-  const [tab, setTab] = useState('table'); // table | columns | chart | raw
+  const [tab, setTab] = useState(() => ({
+    'csv-charts': 'chart',
+    'column-splitter': 'columns',
+    'column-merger': 'columns',
+    'csv-formatter': 'raw',
+    'csv-delimiter-converter': 'raw',
+    'tsv-to-csv': 'raw',
+    'csv-to-tsv': 'raw',
+  })[toolId] ?? 'table');
   const [search, setSearch] = useState('');
   const [sortCol, setSortCol] = useState(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -940,13 +948,21 @@ const JSON_TAB_EXT = {
   diff: 'json',
 };
 
-export function JsonStudioTool({ initialFile, initialText, preset, onFileRecord, onStatus }) {
+export function JsonStudioTool({ toolId, initialFile, initialText, preset, onFileRecord, onStatus }) {
   const [input, setInput] = useState(initialText || SAMPLE_JSON);
   const [inputB, setInputB] = useState(SAMPLE_JSON);
-  const [tab, setTab] = useState(preset === 'diff' ? 'diff' : preset === 'jsonpath' ? 'jsonpath' : 'raw');
+  const [tab, setTab] = useState(() => ({
+    'json-to-csv': 'csv',
+    'json-viewer': 'tree',
+    'json-schema-generator': 'schema',
+    'json-flatten': 'flatten',
+    'json-unflatten': 'unflatten',
+    'json-to-typescript': 'ts',
+    'yaml-json': 'yaml',
+  })[toolId] ?? (['diff', 'jsonpath'].includes(preset) ? preset : 'raw'));
   const [indent, setIndent] = useState(2);
-  const [sortKeys, setSortKeys] = useState(false);
-  const [rawMode, setRawMode] = useState('beautify');
+  const [sortKeys, setSortKeys] = useState(toolId === 'json-sort-keys');
+  const [rawMode, setRawMode] = useState(toolId === 'json-minifier' ? 'minify' : 'beautify');
   const [jsonPath, setJsonPath] = useState('$.features[*]');
   const [treeSearch, setTreeSearch] = useState('');
   const [treeExpand, setTreeExpand] = useState({ open: true, ver: 0 });
@@ -1053,8 +1069,9 @@ export function JsonStudioTool({ initialFile, initialText, preset, onFileRecord,
     if (tab === 'schema') {
       return JSON.stringify({ $schema: 'https://json-schema.org/draft/2020-12/schema', ...buildJsonSchemaNode(parsed.data) }, null, 2);
     }
-    return rawMode === 'minify' ? JSON.stringify(parsed.data) : JSON.stringify(parsed.data, null, indent);
-  }, [parsed, tab, indent, rawMode, jsonPath]);
+    const value = sortKeys ? sortObj(parsed.data) : parsed.data;
+    return JSON.stringify(value, null, rawMode === 'minify' ? 0 : indent);
+  }, [parsed, tab, indent, rawMode, jsonPath, sortKeys]);
 
   const jsonDiff = useMemo(() => {
     if (tab !== 'diff') return null;
@@ -1067,7 +1084,7 @@ export function JsonStudioTool({ initialFile, initialText, preset, onFileRecord,
 
   const downloadOutput = () => {
     const ext = JSON_TAB_EXT[tab] || 'json';
-    const content = tab === 'raw' ? input : outputView;
+    const content = parsed.ok ? outputView : input;
     downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), `output.${ext}`);
     onStatus?.(`Downloaded output.${ext}`);
   };
@@ -1112,7 +1129,7 @@ export function JsonStudioTool({ initialFile, initialText, preset, onFileRecord,
           <option value={2}>2 spaces</option>
           <option value={4}>4 spaces</option>
         </select>
-        <button className="jk-btn-secondary" onClick={() => { copyText(tab === 'raw' ? input : outputView); onStatus?.('Copied output'); }}><Copy size={14} /> Copy</button>
+        <button className="jk-btn-secondary" onClick={() => { copyText(parsed.ok ? outputView : input); onStatus?.('Copied output'); }}><Copy size={14} /> Copy</button>
         <button className="jk-btn-secondary" onClick={downloadOutput}><Download size={14} /> Download</button>
       </div>
 
