@@ -84,37 +84,94 @@ export function DevRegexTool() {
   );
 }
 
-// ─── 2. Diff Checker ──────────────────────────────────────────────────────────
-export function DevDiffTool() {
-  const [a, setA] = useState('const port = 3000;\nconst env = "dev";\nconsole.log(port);');
-  const [b, setB] = useState('const port = 8080;\nconst env = "production";\nconsole.log(port);');
-
-  const lines = useMemo(() => {
-    const la = a.split('\n');
-    const lb = b.split('\n');
-    const max = Math.max(la.length, lb.length);
+// ─── 2. Diff Checker (Real LCS Algorithm) ─────────────────────────────────────
+function computeLineDiff(aText, bText, ignoreWs = false) {
+  const la = aText.split('\n');
+  const lb = bText.split('\n');
+  const norm = (s) => (ignoreWs ? s.trim().replace(/\s+/g, ' ') : s);
+  const m = la.length;
+  const n = lb.length;
+  if (m * n > 250000) {
+    // Fallback for huge files to prevent memory spike
     const out = [];
+    const max = Math.max(m, n);
     for (let i = 0; i < max; i++) {
-      if (la[i] === lb[i]) out.push({ type: 'same', text: la[i] ?? '' });
+      if (i < m && i < n && norm(la[i]) === norm(lb[i])) out.push({ type: 'same', text: la[i] });
       else {
-        if (la[i] !== undefined) out.push({ type: 'del', text: la[i] });
-        if (lb[i] !== undefined) out.push({ type: 'add', text: lb[i] });
+        if (i < m) out.push({ type: 'del', text: la[i] });
+        if (i < n) out.push({ type: 'add', text: lb[i] });
       }
     }
     return out;
-  }, [a, b]);
+  }
+  const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (norm(la[i]) === norm(lb[j])) dp[i][j] = dp[i + 1][j + 1] + 1;
+      else dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (norm(la[i]) === norm(lb[j])) {
+      out.push({ type: 'same', text: lb[j], lineA: i + 1, lineB: j + 1 });
+      i++; j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ type: 'del', text: la[i], lineA: i + 1 });
+      i++;
+    } else {
+      out.push({ type: 'add', text: lb[j], lineB: j + 1 });
+      j++;
+    }
+  }
+  while (i < m) out.push({ type: 'del', text: la[i], lineA: ++i });
+  while (j < n) out.push({ type: 'add', text: lb[j], lineB: ++j });
+  return out;
+}
+
+export function DevDiffTool({ onStatus }) {
+  const [a, setA] = useState('const port = 3000;\nconst host = "localhost";\nconst env = "dev";\nconsole.log(port);');
+  const [b, setB] = useState('const port = 8080;\nconst host = "localhost";\nconst tls = true;\nconst env = "production";\nconsole.log(port);');
+  const [ignoreWs, setIgnoreWs] = useState(false);
+
+  const lines = useMemo(() => computeLineDiff(a, b, ignoreWs), [a, b, ignoreWs]);
+  const added = lines.filter((l) => l.type === 'add').length;
+  const removed = lines.filter((l) => l.type === 'del').length;
+  const same = lines.filter((l) => l.type === 'same').length;
+
+  const copyUnified = () => {
+    const unified = lines.map((l) => `${l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' '} ${l.text}`).join('\n');
+    copyText(unified);
+    onStatus?.('Copied unified diff');
+  };
 
   return (
     <div className="jk-panel-stack">
+      <div className="jk-row-actions">
+        <span className="jk-meta-tag">+{added} added</span>
+        <span className="jk-meta-tag">-{removed} removed</span>
+        <span className="jk-meta-tag">{same} unchanged</span>
+        <label className="jk-inline-label">
+          <input type="checkbox" checked={ignoreWs} onChange={(e) => setIgnoreWs(e.target.checked)} /> Ignore whitespace
+        </label>
+        <button className="jk-btn-secondary" onClick={copyUnified}><Copy size={14} /> Copy Unified Diff</button>
+      </div>
       <div className="jk-split-2">
-        <textarea className="jk-textarea jk-mono" rows={8} value={a} onChange={(e) => setA(e.target.value)} />
-        <textarea className="jk-textarea jk-mono" rows={8} value={b} onChange={(e) => setB(e.target.value)} />
+        <div>
+          <label className="jk-mini-label">Original (A)</label>
+          <textarea className="jk-textarea jk-mono" rows={8} value={a} onChange={(e) => setA(e.target.value)} />
+        </div>
+        <div>
+          <label className="jk-mini-label">Modified (B)</label>
+          <textarea className="jk-textarea jk-mono" rows={8} value={b} onChange={(e) => setB(e.target.value)} />
+        </div>
       </div>
       <div className="jk-diff-box">
         {lines.map((l, i) => (
           <div key={i} className={`jk-diff-line is-${l.type}`}>
-            <span>{l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' '}</span>
-            <code>{l.text}</code>
+            <span style={{ width: 14, flexShrink: 0 }}>{l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' '}</span>
+            <code>{l.text || ' '}</code>
           </div>
         ))}
       </div>
@@ -484,18 +541,91 @@ export function DevUrlTool({ initialText }) {
   );
 }
 
-// ─── 9. Cron Expression Helper ────────────────────────────────────────────────
+// ─── 9. Cron Expression Helper + Next 5 Runs ──────────────────────────────────
+function parseCronField(field, min, max) {
+  const set = new Set();
+  for (const part of field.split(',')) {
+    const [rangePart, stepStr] = part.split('/');
+    const step = stepStr ? Math.max(1, parseInt(stepStr, 10)) : 1;
+    if (Number.isNaN(step)) return null;
+    if (rangePart === '*') {
+      for (let v = min; v <= max; v += step) set.add(v);
+    } else if (rangePart.includes('-')) {
+      const [s, e] = rangePart.split('-').map((n) => parseInt(n, 10));
+      if (Number.isNaN(s) || Number.isNaN(e) || s < min || e > max || s > e) return null;
+      for (let v = s; v <= e; v += step) set.add(v);
+    } else {
+      const v = parseInt(rangePart, 10);
+      if (Number.isNaN(v) || v < min || v > max) return null;
+      if (stepStr) {
+        for (let k = v; k <= max; k += step) set.add(k);
+      } else {
+        set.add(v);
+      }
+    }
+  }
+  return set;
+}
+
+function describeCron(parts) {
+  if (parts.length !== 5) return 'Expected 5 space-separated fields (minute hour day-of-month month day-of-week).';
+  const [m, h, dom, mon, dow] = parts;
+  const minText = m === '*' ? 'every minute' : m.startsWith('*/') ? `every ${m.slice(2)} minutes` : `at minute ${m}`;
+  const hrText = h === '*' ? 'every hour' : h.startsWith('*/') ? `every ${h.slice(2)} hours` : `at hour ${h}`;
+  const domText = dom === '*' ? '' : ` on day ${dom}`;
+  const monText = mon === '*' ? '' : ` in month ${mon}`;
+  const dowText = dow === '*' ? '' : ` on weekday ${dow}`;
+  return `Runs ${minText}, ${hrText}${domText}${monText}${dowText}.`;
+}
+
+function getNextCronRuns(expr, count = 5) {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return [];
+  const mins = parseCronField(parts[0], 0, 59);
+  const hrs = parseCronField(parts[1], 0, 23);
+  const doms = parseCronField(parts[2], 1, 31);
+  const mons = parseCronField(parts[3], 1, 12);
+  const dows = parseCronField(parts[4], 0, 6);
+  if (!mins || !hrs || !doms || !mons || !dows) return [];
+
+  const runs = [];
+  const d = new Date();
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() + 1);
+  let guard = 0;
+  while (runs.length < count && guard < 200000) {
+    guard++;
+    if (
+      mons.has(d.getMonth() + 1) &&
+      doms.has(d.getDate()) &&
+      dows.has(d.getDay()) &&
+      hrs.has(d.getHours()) &&
+      mins.has(d.getMinutes())
+    ) {
+      runs.push(d.toLocaleString());
+    }
+    d.setMinutes(d.getMinutes() + 1);
+  }
+  return runs;
+}
+
 export function DevCronTool() {
   const [expr, setExpr] = useState('*/15 * * * *');
-  const parts = expr.trim().split(/\s+/);
+  const parts = useMemo(() => expr.trim().split(/\s+/), [expr]);
   const labels = ['Minute (0-59)', 'Hour (0-23)', 'Day of Month (1-31)', 'Month (1-12)', 'Day of Week (0-6)'];
+  const summary = useMemo(() => describeCron(parts), [parts]);
+  const nextRuns = useMemo(() => getNextCronRuns(expr, 5), [expr]);
 
   return (
     <div className="jk-panel-stack">
-      <input className="jk-input jk-mono" value={expr} onChange={(e) => setExpr(e.target.value)} />
+      <div className="jk-row-actions">
+        <input className="jk-input jk-mono" style={{ flex: 1 }} value={expr} onChange={(e) => setExpr(e.target.value)} />
+        <button className="jk-btn-secondary" onClick={() => copyText(expr)}><Copy size={14} /> Copy</button>
+      </div>
       <div className="jk-chip-grid">
         {[
           ['Every 5 min', '*/5 * * * *'],
+          ['Every 15 min', '*/15 * * * *'],
           ['Hourly', '0 * * * *'],
           ['Daily 9 AM', '0 9 * * *'],
           ['Weekdays 9 AM', '0 9 * * 1-5'],
@@ -504,11 +634,25 @@ export function DevCronTool() {
           <button key={name} className="jk-chip-btn" onClick={() => setExpr(val)}>{name}</button>
         ))}
       </div>
+      <div className="jk-kv-card"><span>Human Description</span><strong>{summary}</strong></div>
       <div className="jk-kv-grid">
         {labels.map((l, i) => (
           <div key={l} className="jk-kv-card"><span>{l}</span><strong>{parts[i] || '—'}</strong></div>
         ))}
       </div>
+      {nextRuns.length > 0 ? (
+        <div className="jk-result-list">
+          <label className="jk-mini-label">Next 5 Scheduled Runs (Local Time)</label>
+          {nextRuns.map((run, idx) => (
+            <div key={idx} className="jk-result-row">
+              <strong>#{idx + 1}</strong>
+              <code className="jk-wrap-code">{run}</code>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="jk-alert-error">Invalid 5-field cron expression or no runs in range.</div>
+      )}
     </div>
   );
 }
@@ -528,19 +672,46 @@ const MIME_LIST = [
   ['.mp4', 'video/mp4'], ['.webm', 'video/webm'], ['.mp3', 'audio/mpeg'], ['.wav', 'audio/wav'],
 ];
 
+function ipToInt(ip) {
+  const octets = ip.trim().split('.').map(Number);
+  if (octets.length !== 4 || octets.some((o) => Number.isNaN(o) || o < 0 || o > 255)) return null;
+  return (((octets[0] << 24) >>> 0) + (octets[1] << 16) + (octets[2] << 8) + octets[3]) >>> 0;
+}
+
+function intToIp(n) {
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+}
+
 export function DevSysTool({ preset }) {
   const [tab, setTab] = useState(['cidr', 'chmod', 'semver', 'http', 'mime', 'ascii', 'browser'].includes(preset) ? preset : 'cidr');
-  const [cidr, setCidr] = useState('192.168.1.0/24');
+  const [cidr, setCidr] = useState('192.168.1.42/24');
   const [chmod, setChmod] = useState(0o755);
   const [semver, setSemver] = useState('2.4.1-beta.1');
   const [lastKey, setLastKey] = useState('Press any key...');
 
   const cidrInfo = useMemo(() => {
-    const [ip, maskStr] = cidr.split('/');
-    const mask = Number(maskStr);
-    if (!ip || Number.isNaN(mask) || mask < 0 || mask > 32) return null;
-    const total = 2 ** (32 - mask);
-    return { ip, mask: `/${mask}`, hosts: Math.max(0, total - 2), totalAddresses: total };
+    const [ipStr, maskStr] = cidr.split('/');
+    const prefix = Number(maskStr);
+    const ipInt = ipStr ? ipToInt(ipStr) : null;
+    if (ipInt === null || Number.isNaN(prefix) || prefix < 0 || prefix > 32) return null;
+    const maskInt = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
+    const wildcardInt = (~maskInt) >>> 0;
+    const networkInt = (ipInt & maskInt) >>> 0;
+    const broadcastInt = (networkInt | wildcardInt) >>> 0;
+    const total = 2 ** (32 - prefix);
+    const usable = prefix >= 31 ? total : Math.max(0, total - 2);
+    const firstHost = prefix >= 31 ? networkInt : (networkInt + 1) >>> 0;
+    const lastHost = prefix >= 31 ? broadcastInt : (broadcastInt - 1) >>> 0;
+    return {
+      network: intToIp(networkInt),
+      broadcast: intToIp(broadcastInt),
+      subnetMask: intToIp(maskInt),
+      wildcard: intToIp(wildcardInt),
+      firstHost: intToIp(firstHost),
+      lastHost: intToIp(lastHost),
+      hosts: usable,
+      totalAddresses: total,
+    };
   }, [cidr]);
 
   const svParsed = useMemo(() => {
@@ -555,6 +726,14 @@ export function DevSysTool({ preset }) {
     };
   }, [semver]);
 
+  const toggleChmodBit = (bit) => setChmod((prev) => prev ^ bit);
+  const octalStr = chmod.toString(8).padStart(3, '0');
+  const symStr = [
+    (chmod & 0o400) ? 'r' : '-', (chmod & 0o200) ? 'w' : '-', (chmod & 0o100) ? 'x' : '-',
+    (chmod & 0o040) ? 'r' : '-', (chmod & 0o020) ? 'w' : '-', (chmod & 0o010) ? 'x' : '-',
+    (chmod & 0o004) ? 'r' : '-', (chmod & 0o002) ? 'w' : '-', (chmod & 0o001) ? 'x' : '-',
+  ].join('');
+
   return (
     <div className="jk-panel-stack" tabIndex={0} onKeyDown={(e) => setLastKey(`${e.key} (code: ${e.code}, keyCode: ${e.keyCode})`)}>
       <div className="jk-chip-grid">
@@ -565,24 +744,58 @@ export function DevSysTool({ preset }) {
 
       {tab === 'cidr' && (
         <>
-          <input className="jk-input jk-mono" value={cidr} onChange={(e) => setCidr(e.target.value)} />
-          {cidrInfo && (
+          <input className="jk-input jk-mono" value={cidr} onChange={(e) => setCidr(e.target.value)} placeholder="192.168.1.0/24" />
+          {cidrInfo ? (
             <div className="jk-kv-grid">
-              <div className="jk-kv-card"><span>Network</span><strong>{cidrInfo.ip}</strong></div>
-              <div className="jk-kv-card"><span>Prefix</span><strong>{cidrInfo.mask}</strong></div>
+              <div className="jk-kv-card" onClick={() => copyText(cidrInfo.network)}><span>Network Address</span><strong>{cidrInfo.network}</strong></div>
+              <div className="jk-kv-card" onClick={() => copyText(cidrInfo.broadcast)}><span>Broadcast</span><strong>{cidrInfo.broadcast}</strong></div>
+              <div className="jk-kv-card" onClick={() => copyText(cidrInfo.subnetMask)}><span>Subnet Mask</span><strong>{cidrInfo.subnetMask}</strong></div>
+              <div className="jk-kv-card" onClick={() => copyText(cidrInfo.wildcard)}><span>Wildcard Mask</span><strong>{cidrInfo.wildcard}</strong></div>
+              <div className="jk-kv-card" onClick={() => copyText(cidrInfo.firstHost)}><span>First Usable IP</span><strong>{cidrInfo.firstHost}</strong></div>
+              <div className="jk-kv-card" onClick={() => copyText(cidrInfo.lastHost)}><span>Last Usable IP</span><strong>{cidrInfo.lastHost}</strong></div>
               <div className="jk-kv-card"><span>Usable Hosts</span><strong>{cidrInfo.hosts.toLocaleString()}</strong></div>
-              <div className="jk-kv-card"><span>Total IPs</span><strong>{cidrInfo.totalAddresses.toLocaleString()}</strong></div>
+              <div className="jk-kv-card"><span>Total Addresses</span><strong>{cidrInfo.totalAddresses.toLocaleString()}</strong></div>
             </div>
+          ) : (
+            <div className="jk-alert-error">Enter a valid IPv4 CIDR block (e.g. 10.0.0.0/16)</div>
           )}
         </>
       )}
 
       {tab === 'chmod' && (
-        <div className="jk-row-actions">
-          {[0o755, 0o644, 0o700, 0o777, 0o600].map((m) => (
-            <button key={m} className={`jk-chip-btn ${chmod === m ? 'is-active' : ''}`} onClick={() => setChmod(m)}>{m.toString(8)}</button>
-          ))}
-          <strong>chmod {chmod.toString(8)}</strong>
+        <div className="jk-panel-stack">
+          <div className="jk-row-actions">
+            {[0o755, 0o644, 0o700, 0o775, 0o777, 0o600, 0o400].map((m) => (
+              <button key={m} className={`jk-chip-btn ${chmod === m ? 'is-active' : ''}`} onClick={() => setChmod(m)}>{m.toString(8).padStart(3, '0')}</button>
+            ))}
+            <button className="jk-btn-secondary" onClick={() => copyText(`chmod ${octalStr} filename`)}><Copy size={14} /> chmod {octalStr}</button>
+          </div>
+          <div className="jk-kv-grid">
+            <div className="jk-kv-card" onClick={() => copyText(octalStr)}><span>Octal</span><strong>{octalStr}</strong></div>
+            <div className="jk-kv-card" onClick={() => copyText(symStr)}><span>Symbolic</span><strong>-{symStr}</strong></div>
+            <div className="jk-kv-card" onClick={() => copyText(`chmod ${octalStr} file`)}><span>Shell Command</span><strong>chmod {octalStr} file</strong></div>
+          </div>
+          <div className="jk-table-wrap">
+            <table className="jk-table">
+              <thead>
+                <tr><th>Scope</th><th>Read (4)</th><th>Write (2)</th><th>Execute (1)</th></tr>
+              </thead>
+              <tbody>
+                {[
+                  ['Owner (u)', 0o400, 0o200, 0o100],
+                  ['Group (g)', 0o040, 0o020, 0o010],
+                  ['Public (o)', 0o004, 0o002, 0o001],
+                ].map(([scope, rBit, wBit, xBit]) => (
+                  <tr key={scope}>
+                    <td><strong>{scope}</strong></td>
+                    <td><input type="checkbox" checked={Boolean(chmod & rBit)} onChange={() => toggleChmodBit(rBit)} /></td>
+                    <td><input type="checkbox" checked={Boolean(chmod & wBit)} onChange={() => toggleChmodBit(wBit)} /></td>
+                    <td><input type="checkbox" checked={Boolean(chmod & xBit)} onChange={() => toggleChmodBit(xBit)} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -639,9 +852,9 @@ export function DevSysTool({ preset }) {
 
 // ─── 11. HTML / CSS / JS Live Playground ──────────────────────────────────────
 export function DevPlaygroundTool() {
-  const [html, setHtml] = useState('<div class="card">\n  <h2>Hello CutOutAI</h2>\n  <button id="btn">Click me</button>\n</div>');
+  const [html, setHtml] = useState('<div class="card">\n  <h2>Hello CutOutAI</h2>\n  <button id="btn">Click me</button>\n  <p id="out" style="margin-top:10px;opacity:.8"></p>\n</div>');
   const [css, setCss] = useState('body { font-family: sans-serif; background: #161513; color: #e6e2da; padding: 24px; }\n.card { padding: 20px; border: 1px solid #8ea2ff; border-radius: 12px; }\nbutton { background: #f6dc84; color: #111; border: 0; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; }');
-  const [js, setJs] = useState('document.getElementById("btn").onclick = () => alert("Works locally!");');
+  const [js, setJs] = useState('let clicks = 0;\ndocument.getElementById("btn").onclick = () => {\n  clicks += 1;\n  document.getElementById("out").textContent = "Clicked " + clicks + " times locally.";\n};');
 
   const srcDoc = `<!doctype html><html><head><style>${css}</style></head><body>${html}<script>${js}</${'script'}></body></html>`;
 
@@ -657,50 +870,120 @@ export function DevPlaygroundTool() {
   );
 }
 
-// ─── 12. HTTP Client & cURL / fetch() / Axios / HTTPie Generator ─────────────
+// ─── 12. 100% In-Memory API Request Builder, Snippet Generator & Dry-Run ──────
 export function DevHttpTool({ initialText }) {
-  const [url, setUrl] = useState(initialText || 'https://httpbin.org/get');
-  const [method, setMethod] = useState('GET');
+  const [url, setUrl] = useState(initialText || 'https://api.example.com/v1/items?limit=25');
+  const [method, setMethod] = useState('POST');
+  const [headersText, setHeadersText] = useState('Accept: application/json\nContent-Type: application/json\nAuthorization: Bearer <TOKEN>');
+  const [bodyText, setBodyText] = useState('{\n  "name": "CutOutAI Studio",\n  "local": true\n}');
   const [snippetTab, setSnippetTab] = useState('curl');
-  const [resp, setResp] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [dryRun, setDryRun] = useState(null);
 
-  const send = async () => {
-    setLoading(true);
+  const parsedHeaders = useMemo(() => {
+    const out = {};
+    headersText.split('\n').forEach((line) => {
+      const idx = line.indexOf(':');
+      if (idx > 0) {
+        const k = line.slice(0, idx).trim();
+        const v = line.slice(idx + 1).trim();
+        if (k) out[k] = v;
+      }
+    });
+    return out;
+  }, [headersText]);
+
+  const hasBody = ['POST', 'PUT', 'PATCH'].includes(method);
+
+  const runLocalDryRun = () => {
+    let parsedUrl = null;
     try {
-      const r = await fetch(url, { method });
-      const text = await r.text();
-      setResp(`HTTP ${r.status} ${r.statusText}\n\n${text.slice(0, 5000)}`);
-    } catch (e) {
-      setResp(`Request error: ${e.message}`);
-    } finally {
-      setLoading(false);
+      parsedUrl = new URL(url);
+    } catch {
+      setDryRun({ ok: false, error: 'Invalid URL format. Include https:// or http://' });
+      return;
     }
+    let bodyValid = true;
+    let parsedBody = null;
+    if (hasBody && bodyText.trim()) {
+      try {
+        parsedBody = JSON.parse(bodyText);
+      } catch {
+        bodyValid = false;
+      }
+    }
+    const payloadBytes = new TextEncoder().encode(hasBody ? bodyText : '').length;
+    setDryRun({
+      ok: true,
+      protocol: parsedUrl.protocol.replace(':', '').toUpperCase(),
+      host: parsedUrl.host,
+      path: parsedUrl.pathname + parsedUrl.search,
+      queryCount: Array.from(parsedUrl.searchParams.keys()).length,
+      headerCount: Object.keys(parsedHeaders).length,
+      bodyValid,
+      payloadBytes,
+      mockResponse: JSON.stringify(
+        {
+          status: 200,
+          mode: 'in-memory-dry-run',
+          echo: { method, endpoint: parsedUrl.pathname, headers: Object.keys(parsedHeaders), body: parsedBody },
+        },
+        null,
+        2
+      ),
+    });
   };
 
+  const hdrFlags = Object.entries(parsedHeaders).map(([k, v]) => `-H "${k}: ${v}"`).join(' ');
   const snippet =
-    snippetTab === 'curl' ? `curl -X ${method} "${url}"`
-    : snippetTab === 'fetch' ? `const res = await fetch("${url}", { method: "${method}" });\nconst data = await res.json();`
-    : snippetTab === 'axios' ? `const { data } = await axios({ method: "${method.toLowerCase()}", url: "${url}" });`
-    : `http ${method} "${url}"`;
+    snippetTab === 'curl'
+      ? `curl -X ${method} "${url}"${hdrFlags ? ` ${hdrFlags}` : ''}${hasBody ? ` -d '${bodyText.replace(/\n/g, ' ')}'` : ''}`
+      : snippetTab === 'fetch'
+        ? `const res = await fetch("${url}", {\n  method: "${method}",\n  headers: ${JSON.stringify(parsedHeaders, null, 2)}${hasBody ? `,\n  body: JSON.stringify(${bodyText})` : ''}\n});\nconst data = await res.json();`
+        : snippetTab === 'axios'
+          ? `const { data } = await axios({\n  method: "${method.toLowerCase()}",\n  url: "${url}",\n  headers: ${JSON.stringify(parsedHeaders)}${hasBody ? `,\n  data: ${bodyText}` : ''}\n});`
+          : snippetTab === 'python'
+            ? `import requests\nres = requests.request(\n  "${method}",\n  "${url}",\n  headers=${JSON.stringify(parsedHeaders)}${hasBody ? `,\n  json=${bodyText}` : ''}\n)\nprint(res.json())`
+            : `http ${method} "${url}" ${Object.entries(parsedHeaders).map(([k, v]) => `"${k}:${v}"`).join(' ')}`;
 
   return (
     <div className="jk-panel-stack">
       <div className="jk-row-actions">
         <select className="jk-select" style={{ width: 110 }} value={method} onChange={(e) => setMethod(e.target.value)}>
-          {['GET', 'POST', 'PUT', 'DELETE'].map((m) => <option key={m}>{m}</option>)}
+          {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => <option key={m}>{m}</option>)}
         </select>
         <input className="jk-input jk-mono" style={{ flex: 1 }} value={url} onChange={(e) => setUrl(e.target.value)} />
-        <button className="jk-btn-primary" onClick={send} disabled={loading}><Play size={14} /> {loading ? 'Sending...' : 'Send'}</button>
+        <button className="jk-btn-primary" onClick={runLocalDryRun}><Play size={14} /> Validate &amp; Dry-Run</button>
+      </div>
+      <div className={hasBody ? 'jk-split-2' : ''}>
+        <div>
+          <label className="jk-mini-label">Headers (Key: Value per line)</label>
+          <textarea className="jk-textarea jk-mono" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
+        </div>
+        {hasBody && (
+          <div>
+            <label className="jk-mini-label">Request Body (JSON)</label>
+            <textarea className="jk-textarea jk-mono" rows={3} value={bodyText} onChange={(e) => setBodyText(e.target.value)} />
+          </div>
+        )}
       </div>
       <div className="jk-row-actions">
-        {['curl', 'fetch', 'axios', 'httpie'].map((s) => (
+        {['curl', 'fetch', 'axios', 'python', 'httpie'].map((s) => (
           <button key={s} className={`jk-chip-btn ${snippetTab === s ? 'is-active' : ''}`} onClick={() => setSnippetTab(s)}>{s}</button>
         ))}
         <button className="jk-btn-secondary" onClick={() => copyText(snippet)}><Copy size={14} /> Copy Snippet</button>
       </div>
       <pre className="jk-ascii-box">{snippet}</pre>
-      {resp && <pre className="jk-ascii-box">{resp}</pre>}
+      {dryRun && !dryRun.ok && <div className="jk-alert-error">{dryRun.error}</div>}
+      {dryRun?.ok && (
+        <>
+          <div className="jk-kv-grid">
+            <div className="jk-kv-card"><span>Protocol / Host</span><strong>{dryRun.protocol} · {dryRun.host}</strong></div>
+            <div className="jk-kv-card"><span>Headers / Query</span><strong>{dryRun.headerCount} hdr · {dryRun.queryCount} params</strong></div>
+            <div className="jk-kv-card"><span>Body Validation</span><strong>{hasBody ? (dryRun.bodyValid ? `Valid JSON (${dryRun.payloadBytes} B)` : 'Non-JSON / Raw') : 'None'}</strong></div>
+          </div>
+          <pre className="jk-ascii-box">{dryRun.mockResponse}</pre>
+        </>
+      )}
     </div>
   );
 }

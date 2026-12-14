@@ -1,9 +1,30 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Search, X, ArrowRight, Clock, Star, Settings, Shield } from 'lucide-react';
-import { CATEGORIES, TOOLS, CATEGORY_MAP, t } from '../data/toolsCatalog';
+import { Search, X, ArrowRight, Clock, Star, Settings, Shield, Sun, Moon, Keyboard, FileText } from 'lucide-react';
+import { CATEGORIES, TOOLS, TOOL_MAP, CATEGORY_MAP, t } from '../data/toolsCatalog';
 import CategoryIcon from './CategoryIcon';
 
-export default function CommandPalette({ open, onClose, navigate, lang, recentFiles }) {
+function scoreMatch(text, q) {
+  const s = (text || '').toLowerCase();
+  if (s === q) return 100;
+  if (s.startsWith(q)) return 80;
+  if (s.includes(` ${q}`)) return 60;
+  if (s.includes(q)) return 40;
+  return 0;
+}
+
+export default function CommandPalette({
+  open,
+  onClose,
+  navigate,
+  lang,
+  recentFiles = [],
+  recentTools = [],
+  favorites = [],
+  theme,
+  onToggleTheme,
+  onOpenShortcuts,
+  onReopenFile,
+}) {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef(null);
@@ -19,23 +40,36 @@ export default function CommandPalette({ open, onClose, navigate, lang, recentFi
     const items = [];
 
     if (!q) {
-      CATEGORIES.forEach((c) => {
-        items.push({
-          type: 'category',
-          id: c.id,
-          title: c.name,
-          subtitle: c.desc,
-          catId: c.id,
-        });
+      // Quick actions first
+      items.push(
+        { type: 'action', id: 'toggle-theme', title: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, subtitle: 'Toggle Alabaster Studio / Obsidian Studio mode' },
+        { type: 'action', id: 'shortcuts', title: 'Keyboard Shortcuts', subtitle: 'View ⌘K, /, ⌘B, ⌘V & global drag-drop shortcuts' }
+      );
+
+      // Pinned favorites
+      favorites.slice(0, 4).forEach((fid) => {
+        const tool = TOOL_MAP[fid];
+        if (tool) {
+          items.push({ type: 'tool', id: tool.id, title: tool.name, subtitle: tool.desc, catId: tool.category, badge: 'Favorite' });
+        }
       });
-      TOOLS.slice(0, 12).forEach((tool) => {
-        items.push({
-          type: 'tool',
-          id: tool.id,
-          title: tool.name,
-          subtitle: tool.desc,
-          catId: tool.category,
-        });
+
+      // Recent tools
+      recentTools.slice(0, 4).forEach((r) => {
+        if (favorites.slice(0, 4).includes(r.id)) return;
+        const tool = TOOL_MAP[r.id];
+        if (tool) {
+          items.push({ type: 'tool', id: tool.id, title: tool.name, subtitle: tool.desc, catId: tool.category, badge: 'Recent' });
+        }
+      });
+
+      // Cached recent files
+      recentFiles.filter((f) => f.cached).slice(0, 3).forEach((f) => {
+        items.push({ type: 'file', id: f.name, title: f.name, subtitle: 'Reopen cached file copy directly', fileMeta: f, badge: 'Cached' });
+      });
+
+      CATEGORIES.forEach((c) => {
+        items.push({ type: 'category', id: c.id, title: c.name, subtitle: c.desc, catId: c.id });
       });
       items.push(
         { type: 'page', id: 'recent', title: 'Recent Files & Tools', subtitle: 'Workspace history' },
@@ -46,60 +80,87 @@ export default function CommandPalette({ open, onClose, navigate, lang, recentFi
       return items;
     }
 
-    CATEGORIES.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q)
-    ).forEach((c) => {
-      items.push({
-        type: 'category',
-        id: c.id,
-        title: `${c.name} Category`,
-        subtitle: c.desc,
-        catId: c.id,
-      });
-    });
+    // Scored search
+    const scored = [];
 
-    TOOLS.filter(
-      (tool) =>
-        tool.name.toLowerCase().includes(q) ||
-        tool.desc.toLowerCase().includes(q) ||
-        tool.category.toLowerCase().includes(q) ||
-        tool.tags?.some((tag) => tag.toLowerCase().includes(q))
-    ).forEach((tool) => {
-      items.push({
-        type: 'tool',
-        id: tool.id,
-        title: tool.name,
-        subtitle: tool.desc,
-        catId: tool.category,
-      });
-    });
+    if ('theme dark light mode'.includes(q)) {
+      scored.push({ score: 75, item: { type: 'action', id: 'toggle-theme', title: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, subtitle: 'Toggle appearance' } });
+    }
 
-    recentFiles
-      .filter((f) => f.name.toLowerCase().includes(q))
-      .forEach((f) => {
-        items.push({
-          type: 'file',
-          id: f.name,
-          title: f.name,
-          subtitle: `Recent file (${f.kind || 'file'})`,
+    CATEGORIES.forEach((c) => {
+      const sc = Math.max(scoreMatch(c.name, q), scoreMatch(c.desc, q) * 0.6);
+      if (sc > 0) {
+        scored.push({
+          score: sc + 10,
+          item: { type: 'category', id: c.id, title: `${c.name} Category`, subtitle: c.desc, catId: c.id },
         });
-      });
+      }
+    });
 
-    return items.slice(0, 30);
-  }, [query, recentFiles]);
+    TOOLS.forEach((tool) => {
+      const nameSc = scoreMatch(tool.name, q);
+      const idSc = scoreMatch(tool.id.replace(/-/g, ' '), q) * 0.9;
+      const descSc = scoreMatch(tool.desc, q) * 0.55;
+      const tagSc = tool.tags?.some((tg) => tg.toLowerCase().includes(q)) ? 50 : 0;
+      const sc = Math.max(nameSc, idSc, descSc, tagSc);
+      if (sc > 0) {
+        const popBonus = tool.popular ? Math.max(0, 12 - tool.popular * 0.5) : 0;
+        scored.push({
+          score: sc + popBonus,
+          item: { type: 'tool', id: tool.id, title: tool.name, subtitle: tool.desc, catId: tool.category },
+        });
+      }
+    });
+
+    recentFiles.forEach((f) => {
+      const sc = scoreMatch(f.name, q);
+      if (sc > 0) {
+        scored.push({
+          score: sc + 5,
+          item: {
+            type: 'file',
+            id: f.name,
+            title: f.name,
+            subtitle: f.cached ? 'Cached local copy — click to reopen' : `Recent file (${f.kind || 'file'})`,
+            fileMeta: f,
+            badge: f.cached ? 'Cached' : 'File',
+          },
+        });
+      }
+    });
+
+    return scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 32)
+      .map((s) => s.item);
+  }, [query, recentFiles, recentTools, favorites, theme]);
 
   const selectItem = (item) => {
     if (!item) return;
     if (item.type === 'tool') {
       navigate({ page: 'tool', toolId: item.id, categoryId: item.catId });
+      onClose();
     } else if (item.type === 'category') {
       navigate({ page: 'category', categoryId: item.id });
+      onClose();
     } else if (item.type === 'page') {
       navigate({ page: item.id });
+      onClose();
+    } else if (item.type === 'action') {
+      if (item.id === 'toggle-theme') {
+        onToggleTheme?.();
+        onClose();
+      } else if (item.id === 'shortcuts') {
+        onOpenShortcuts?.();
+      }
     } else if (item.type === 'file') {
-      navigate({ page: 'recent' });
+      if (item.fileMeta?.cached && onReopenFile) {
+        onReopenFile(item.fileMeta);
+      } else {
+        navigate({ page: 'recent' });
+      }
+      onClose();
     }
-    onClose();
   };
 
   const handleKeyDown = (e) => {
@@ -147,7 +208,7 @@ export default function CommandPalette({ open, onClose, navigate, lang, recentFi
               const cat = item.catId ? CATEGORY_MAP[item.catId] : null;
               return (
                 <button
-                  key={`${item.type}-${item.id}`}
+                  key={`${item.type}-${item.id}-${idx}`}
                   className={`jk-cmd-item ${idx === activeIdx ? 'is-active' : ''}`}
                   onClick={() => selectItem(item)}
                   onMouseEnter={() => setActiveIdx(idx)}
@@ -158,6 +219,12 @@ export default function CommandPalette({ open, onClose, navigate, lang, recentFi
                   >
                     {cat ? (
                       <CategoryIcon categoryId={cat.id} size={15} />
+                    ) : item.id === 'toggle-theme' ? (
+                      theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />
+                    ) : item.id === 'shortcuts' ? (
+                      <Keyboard size={15} />
+                    ) : item.type === 'file' ? (
+                      <FileText size={15} />
                     ) : item.id === 'recent' ? (
                       <Clock size={15} />
                     ) : item.id === 'favorites' ? (
@@ -171,7 +238,7 @@ export default function CommandPalette({ open, onClose, navigate, lang, recentFi
                   <div className="jk-cmd-item-text">
                     <div className="jk-cmd-item-title">
                       <span>{item.title}</span>
-                      <span className="jk-cmd-badge">{item.type}</span>
+                      <span className="jk-cmd-badge">{item.badge || item.type}</span>
                     </div>
                     <div className="jk-cmd-item-sub">{item.subtitle}</div>
                   </div>

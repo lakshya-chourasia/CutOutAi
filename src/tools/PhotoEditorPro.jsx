@@ -32,6 +32,9 @@ import {
   Trash2,
   ArrowUp,
   ArrowDown,
+  Wand2,
+  EyeOff,
+  Columns2,
 } from 'lucide-react';
 import { downloadBlob, formatBytes, emitToast } from '../utils/storage';
 import { generateSamplePhotoFile } from '../utils/sampleGenerators';
@@ -165,6 +168,10 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
   // View & UI state
   const [zoom, setZoom] = useState('fit'); // 'fit' or number %
   const [compareOrig, setCompareOrig] = useState(false);
+  const [splitCompare, setSplitCompare] = useState(false);
+  const [splitPct, setSplitPct] = useState(50);
+  const [selectedLayerId, setSelectedLayerId] = useState(null);
+  const [dragLayer, setDragLayer] = useState(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [expFormat, setExpFormat] = useState('image/png');
   const [expQuality, setExpQuality] = useState(92);
@@ -211,23 +218,61 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
     }
   }, [hasInit, initialFile, onFileRecord, onStatus]);
 
-  const commitLayers = (nextLayers) => {
-    setHistory((h) => ({ past: [...h.past.slice(-20), layers], future: [] }));
-    setLayers(nextLayers);
-  };
+  const commitLayers = useCallback((nextLayers) => {
+    setLayers((prev) => {
+      setHistory((h) => ({ past: [...h.past.slice(-20), prev], future: [] }));
+      return nextLayers;
+    });
+  }, []);
 
-  const undo = () => {
-    if (!history.past.length) return;
-    const prev = history.past[history.past.length - 1];
-    setHistory({ past: history.past.slice(0, -1), future: [layers, ...history.future] });
-    setLayers(prev);
-  };
+  const undo = useCallback(() => {
+    setHistory((h) => {
+      if (!h.past.length) return h;
+      const prev = h.past[h.past.length - 1];
+      setLayers(prev);
+      return { past: h.past.slice(0, -1), future: [layers, ...h.future] };
+    });
+  }, [layers]);
 
-  const redo = () => {
-    if (!history.future.length) return;
-    const next = history.future[0];
-    setHistory({ past: [...history.past, layers], future: history.future.slice(1) });
-    setLayers(next);
+  const redo = useCallback(() => {
+    setHistory((h) => {
+      if (!h.future.length) return h;
+      const next = h.future[0];
+      setLayers(next);
+      return { past: [...h.past, layers], future: h.future.slice(1) };
+    });
+  }, [layers]);
+
+  useEffect(() => {
+    if (!imgSrc) return undefined;
+    const onKey = (e) => {
+      const el = document.activeElement;
+      if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerId) {
+        e.preventDefault();
+        commitLayers(layers.filter((l) => l.id !== selectedLayerId));
+        setSelectedLayerId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [imgSrc, undo, redo, selectedLayerId, layers, commitLayers]);
+
+  const applyAutoEnhance = () => {
+    setAdj((prev) => ({
+      ...prev,
+      exposure: 6,
+      contrast: 14,
+      highlights: -10,
+      shadows: 12,
+      vibrance: 16,
+      sharpness: 18,
+    }));
+    emitToast('Applied Auto Enhance');
   };
 
   const renderToCanvas = useCallback((targetCanvas, maxSize = 1400, forceOrig = false) => {
@@ -490,17 +535,69 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
         }
         ctx.fillStyle = l.color;
         ctx.fillText(l.text, px, py);
+      } else if (l.type === 'redact') {
+        const x1 = framePad + Math.min(l.x1, l.x2) * cw;
+        const y1 = framePad + Math.min(l.y1, l.y2) * ch;
+        const rw = Math.max(8, Math.abs(l.x2 - l.x1) * cw);
+        const rh = Math.max(8, Math.abs(l.y2 - l.y1) * ch);
+        const block = Math.max(8, Math.round(cw / 64));
+        const sub = ctx.getImageData(Math.max(0, Math.round(x1)), Math.max(0, Math.round(y1)), Math.min(cw, Math.round(rw)), Math.min(ch, Math.round(rh)));
+        for (let py = 0; py < sub.height; py += block) {
+          for (let px = 0; px < sub.width; px += block) {
+            const idx = (py * sub.width + px) * 4;
+            ctx.fillStyle = `rgb(${sub.data[idx]},${sub.data[idx + 1]},${sub.data[idx + 2]})`;
+            ctx.fillRect(x1 + px, y1 + py, block, block);
+          }
+        }
       } else if (l.type === 'image' && l.el) {
         ctx.globalAlpha = l.opacity ?? 0.9;
-        const iw = cw * 0.35;
+        const iw = cw * (l.scale ?? 0.35);
         const ih = (l.el.height / l.el.width) * iw;
-        ctx.drawImage(l.el, framePad + (cw - iw) / 2, framePad + (ch - ih) / 2, iw, ih);
+        const cx = framePad + (l.x ?? 0.5) * cw;
+        const cy = framePad + (l.y ?? 0.5) * ch;
+        ctx.drawImage(l.el, cx - iw / 2, cy - ih / 2, iw, ih);
       }
       ctx.restore();
     }
 
+    // Rule-of-thirds overlay in Crop mode (preview only)
+    if (maxSize > 0 && activeTool === 'crop') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1;
+      for (let t = 1; t <= 2; t++) {
+        ctx.beginPath();
+        ctx.moveTo(framePad + (cw * t) / 3, framePad);
+        ctx.lineTo(framePad + (cw * t) / 3, framePad + ch);
+        ctx.moveTo(framePad, framePad + (ch * t) / 3);
+        ctx.lineTo(framePad + cw, framePad + (ch * t) / 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Split before/after comparison overlay (preview only)
+    if (maxSize > 0 && splitCompare) {
+      const splitX = Math.round(framePad + (cw * splitPct) / 100);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(framePad, framePad, splitX - framePad, ch);
+      ctx.clip();
+      ctx.drawImage(origImg, framePad, framePad, cw, ch);
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = '#e8cd72';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(splitX, framePad);
+      ctx.lineTo(splitX, framePad + ch);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     onStatus?.(`${origImg.width} × ${origImg.height} → ${targetCanvas.width} × ${targetCanvas.height} px`);
-  }, [origImg, aspect, rotate90, flipH, flipV, straighten, perspV, perspH, adj, pixelEffect, frameStyle, cornerRadius, borderColor, polaroidCaption, layers, curDraft, onStatus]);
+  }, [origImg, aspect, rotate90, flipH, flipV, straighten, perspV, perspH, adj, pixelEffect, frameStyle, cornerRadius, borderColor, polaroidCaption, layers, curDraft, activeTool, splitCompare, splitPct, onStatus]);
 
   useEffect(() => {
     renderToCanvas(canvasRef.current, 1400, compareOrig);
@@ -514,15 +611,36 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
   const onCanvasDown = (e) => {
     if (!origImg) return;
     const [nx, ny] = getNormPt(e);
+
+    if (activeTool === 'select') {
+      // Pick topmost movable layer (text, image, shape)
+      let hit = null;
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const l = layers[i];
+        if (l.type === 'text' && Math.hypot(nx - l.x, ny - l.y) < 0.14) { hit = l; break; }
+        if (l.type === 'image' && Math.hypot(nx - (l.x ?? 0.5), ny - (l.y ?? 0.5)) < 0.2) { hit = l; break; }
+        if (['rect', 'ellipse', 'arrow', 'line', 'redact'].includes(l.type)) {
+          const minX = Math.min(l.x1, l.x2) - 0.03, maxX = Math.max(l.x1, l.x2) + 0.03;
+          const minY = Math.min(l.y1, l.y2) - 0.03, maxY = Math.max(l.y1, l.y2) + 0.03;
+          if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY) { hit = l; break; }
+        }
+      }
+      setSelectedLayerId(hit ? hit.id : null);
+      if (hit) setDragLayer({ id: hit.id, lastX: nx, lastY: ny });
+      return;
+    }
+
     if (activeTool === 'text') {
+      const id = Date.now();
       commitLayers([
         ...layers,
         {
-          id: Date.now(), type: 'text', text: textVal || 'Text', x: nx, y: ny,
+          id, type: 'text', text: textVal || 'Text', x: nx, y: ny,
           font: textFont, weight: textWeight, color: textColor, align: textAlign,
           italic: textItalic, shadow: textShadow, bg: textBg, outline: textOutline, size: textSize,
         },
       ]);
+      setSelectedLayerId(id);
       return;
     }
     if (activeTool === 'eraser') {
@@ -530,7 +648,7 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
       if (idx !== -1) commitLayers(layers.filter((_, i) => i !== idx));
       return;
     }
-    if (['brush', 'rect', 'ellipse', 'arrow', 'line'].includes(activeTool)) {
+    if (['brush', 'rect', 'ellipse', 'arrow', 'line', 'redact'].includes(activeTool)) {
       setDrawing(true);
       if (activeTool === 'brush') {
         setCurDraft({ id: Date.now(), type: 'brush', color: brushColor, size: brushSize, pts: [[nx, ny]] });
@@ -541,6 +659,20 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
   };
 
   const onCanvasMove = (e) => {
+    if (dragLayer) {
+      const [nx, ny] = getNormPt(e);
+      const dx = nx - dragLayer.lastX;
+      const dy = ny - dragLayer.lastY;
+      setLayers((prev) => prev.map((l) => {
+        if (l.id !== dragLayer.id) return l;
+        if (l.type === 'text' || l.type === 'image') {
+          return { ...l, x: (l.x ?? 0.5) + dx, y: (l.y ?? 0.5) + dy };
+        }
+        return { ...l, x1: l.x1 + dx, y1: l.y1 + dy, x2: l.x2 + dx, y2: l.y2 + dy };
+      }));
+      setDragLayer({ ...dragLayer, lastX: nx, lastY: ny });
+      return;
+    }
     if (!drawing || !curDraft) return;
     const [nx, ny] = getNormPt(e);
     if (curDraft.type === 'brush') {
@@ -551,6 +683,10 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
   };
 
   const onCanvasUp = () => {
+    if (dragLayer) {
+      setDragLayer(null);
+      return;
+    }
     if (!drawing || !curDraft) return;
     commitLayers([...layers, curDraft]);
     setCurDraft(null);
@@ -621,8 +757,8 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
   }
 
   const TOOLS_RAIL = [
-    ['select', 'Select / Layers', MousePointer],
-    ['crop', 'Crop & Perspective', Crop],
+    ['select', 'Select / Move', MousePointer],
+    ['crop', 'Crop & Grid', Crop],
     ['adjust', 'Adjust (13)', Sliders],
     ['filters', 'Filters & Effects', Sparkles],
     ['text', 'Text', Type],
@@ -631,6 +767,7 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
     ['arrow', 'Arrow', ArrowUpRight],
     ['line', 'Line', Minus],
     ['brush', 'Brush', Paintbrush],
+    ['redact', 'Pixelate Redact', EyeOff],
     ['eraser', 'Eraser', Eraser],
     ['frame', 'Frame & Border', Frame],
   ];
@@ -647,25 +784,41 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
       {/* Top Action Bar */}
       <div className="jk-row-actions" style={{ justifyContent: 'space-between' }}>
         <div className="jk-row-actions">
-          <button className="jk-btn-secondary" onClick={undo} disabled={!history.past.length}><Undo2 size={14} /> Undo</button>
-          <button className="jk-btn-secondary" onClick={redo} disabled={!history.future.length}><Redo2 size={14} /> Redo</button>
+          <button className="jk-btn-secondary" onClick={undo} disabled={!history.past.length} title="Undo (⌘Z)"><Undo2 size={14} /> Undo</button>
+          <button className="jk-btn-secondary" onClick={redo} disabled={!history.future.length} title="Redo (⌘⇧Z)"><Redo2 size={14} /> Redo</button>
+          <button className="jk-chip-btn" onClick={applyAutoEnhance}><Wand2 size={13} /> Auto Enhance</button>
+          <button
+            className={`jk-chip-btn ${splitCompare ? 'is-active' : ''}`}
+            onClick={() => { setSplitCompare((s) => !s); setCompareOrig(false); }}
+          >
+            <Columns2 size={13} /> Split Compare
+          </button>
           <button
             className={`jk-chip-btn ${compareOrig ? 'is-active' : ''}`}
             onMouseDown={() => setCompareOrig(true)}
             onMouseUp={() => setCompareOrig(false)}
             onMouseLeave={() => setCompareOrig(false)}
-            onClick={() => setCompareOrig(!compareOrig)}
+            onClick={() => { setCompareOrig(!compareOrig); setSplitCompare(false); }}
           >
-            <Eye size={13} /> {compareOrig ? 'Showing Original' : 'Compare Original'}
+            <Eye size={13} /> {compareOrig ? 'Showing Original' : 'Original'}
           </button>
           <input ref={layerImgRef} type="file" accept="image/*" hidden onChange={(e) => handleAddImageLayer(e.target.files[0])} />
-          <button className="jk-btn-secondary" onClick={() => layerImgRef.current?.click()}><ImagePlus size={14} /> Add Image Layer</button>
+          <button className="jk-btn-secondary" onClick={() => layerImgRef.current?.click()}><ImagePlus size={14} /> Add Image</button>
         </div>
         <div className="jk-row-actions">
           <button className="jk-btn-secondary" onClick={() => setImgSrc(null)}>New Photo</button>
           <button className="jk-btn-primary" onClick={openExport}><Download size={14} /> Export</button>
         </div>
       </div>
+
+      {splitCompare && (
+        <div className="jk-card-box" style={{ padding: '10px 14px' }}>
+          <label className="jk-inline-label" style={{ width: '100%' }}>
+            <span>Before / After Split: {splitPct}%</span>
+            <input type="range" min={0} max={100} value={splitPct} onChange={(e) => setSplitPct(Number(e.target.value))} style={{ flex: 1 }} />
+          </label>
+        </div>
+      )}
 
       {/* 3-Pane Studio: Left Tool Rail | Canvas | Right Inspector */}
       <div className="jk-editor-3pane">
@@ -692,7 +845,7 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
               ref={canvasRef}
               className="jk-canvas-preview"
               style={{
-                cursor: ['brush', 'rect', 'ellipse', 'arrow', 'line', 'text'].includes(activeTool) ? 'crosshair' : 'default',
+                cursor: ['brush', 'rect', 'ellipse', 'arrow', 'line', 'text', 'redact'].includes(activeTool) ? 'crosshair' : activeTool === 'select' ? (dragLayer ? 'grabbing' : 'grab') : 'default',
                 width: zoom === 'fit' ? undefined : `${zoom}%`,
                 maxWidth: zoom === 'fit' ? '100%' : 'none',
                 maxHeight: zoom === 'fit' ? 480 : 'none',
@@ -864,14 +1017,20 @@ export default function PhotoEditorPro({ initialFile, preset, onFileRecord, onSt
             </div>
           )}
 
-          {(activeTool === 'brush' || activeTool === 'eraser') && (
+          {(activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'redact') && (
             <div className="jk-controls-col">
-              <div className="jk-mini-label">{activeTool === 'eraser' ? 'Click canvas to remove last brush stroke' : 'Freehand Brush'}</div>
-              <div className="jk-row-actions">
-                <input type="color" value={brushColor} onChange={(e) => setBrushColor(e.target.value)} />
-                <input className="jk-input jk-mono" style={{ width: 100 }} value={brushColor} onChange={(e) => setBrushColor(e.target.value)} />
+              <div className="jk-mini-label">
+                {activeTool === 'eraser' ? 'Click canvas to remove last brush stroke' : activeTool === 'redact' ? 'Drag box on canvas to pixelate sensitive area' : 'Freehand Brush'}
               </div>
-              <div className="jk-control-group"><label>Brush size: {brushSize}px</label><input type="range" min={1} max={200} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} /></div>
+              {activeTool === 'brush' && (
+                <>
+                  <div className="jk-row-actions">
+                    <input type="color" value={brushColor} onChange={(e) => setBrushColor(e.target.value)} />
+                    <input className="jk-input jk-mono" style={{ width: 100 }} value={brushColor} onChange={(e) => setBrushColor(e.target.value)} />
+                  </div>
+                  <div className="jk-control-group"><label>Brush size: {brushSize}px</label><input type="range" min={1} max={200} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} /></div>
+                </>
+              )}
             </div>
           )}
 

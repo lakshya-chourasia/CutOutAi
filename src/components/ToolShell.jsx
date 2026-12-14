@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Star, Layers, ArrowRight, ShieldCheck, Cloud } from 'lucide-react';
-import { CATEGORY_MAP, TOOLS, t } from '../data/toolsCatalog';
+import React, { useState, useRef, useEffect } from 'react';
+import { Star, Layers, ArrowRight, Link2 } from 'lucide-react';
+import { CATEGORIES, CATEGORY_MAP, TOOLS, t } from '../data/toolsCatalog';
+import { copyText } from '../utils/storage';
 import CategoryIcon from './CategoryIcon';
 
 export default function ToolShell({
@@ -13,80 +14,109 @@ export default function ToolShell({
   children,
 }) {
   const [relatedOpen, setRelatedOpen] = useState(false);
+  const relRef = useRef(null);
   const cat = CATEGORY_MAP[tool.category];
-  const isCloudTool = tool.id === 'ai-bg-remover' || tool.id === 'cloud-pdf-converter';
+  const catIdx = CATEGORIES.findIndex((c) => c.id === tool.category);
+  const catNum = catIdx >= 0 ? String(catIdx + 1).padStart(2, '0') : '00';
+
+  useEffect(() => {
+    const onDown = (e) => {
+      if (relRef.current && !relRef.current.contains(e.target)) setRelatedOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, []);
 
   const related = TOOLS.filter(
-    (item) => item.id !== tool.id && (item.category === tool.category || item.categories?.includes(tool.category))
+    (item) => item.id !== tool.id && item.category === tool.category
   ).slice(0, 6);
+
+  const copyShareUrl = () => {
+    const url = `${window.location.origin}${window.location.pathname}#tool/${tool.id}`;
+    copyText(url);
+  };
 
   return (
     <div className="jk-tool-page">
-      <div className="jk-tool-header">
-        <div className="jk-tool-title-block">
-          <div className="jk-tool-cat-row">
+      <div className="jk-tool-hero" data-cat={tool.category}>
+        <div className="jk-hero-watermark" aria-hidden="true">
+          <CategoryIcon categoryId={tool.category} size={190} />
+        </div>
+
+        <div className="jk-tool-hero-top">
+          <div className="jk-hero-eyebrow">
+            <span className="jk-eyebrow-num">{catNum}</span>
             <button
-              className="jk-cat-chip"
-              data-cat={tool.category}
+              className="jk-hero-cat-link"
               onClick={() => navigate({ page: 'category', categoryId: tool.category })}
             >
-              <CategoryIcon categoryId={tool.category} size={13} />
-              <span>{cat?.name}</span>
+              {cat?.name}
             </button>
+          </div>
+
+          <div className="jk-tool-header-actions">
             <button
               className={`jk-fav-btn ${isFavorite ? 'is-fav' : ''}`}
               onClick={() => onToggleFavorite(tool.id)}
               title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             >
-              <Star size={15} fill={isFavorite ? 'currentColor' : 'none'} />
+              <Star size={14} fill={isFavorite ? 'currentColor' : 'none'} />
               <span>{isFavorite ? 'Saved' : 'Favorite'}</span>
             </button>
-          </div>
-          <h1 className="jk-tool-h1">{tool.name}</h1>
-          <p className="jk-tool-desc">{tool.desc}</p>
-        </div>
-
-        <div className="jk-tool-header-actions">
-          <div className="jk-related-wrap">
-            <button
-              className="jk-btn-secondary"
-              onClick={() => setRelatedOpen(!relatedOpen)}
-            >
-              <Layers size={14} />
-              <span>Related tools</span>
+            <button className="jk-fav-btn" onClick={copyShareUrl} title="Copy direct link to this tool">
+              <Link2 size={14} />
+              <span>Link</span>
             </button>
-            {relatedOpen && (
-              <div className="jk-dropdown jk-related-menu">
-                <div className="jk-dropdown-head">More in {cat?.name}</div>
-                {related.map((r) => (
+            <div className="jk-related-wrap" ref={relRef}>
+              <button
+                className="jk-fav-btn"
+                onClick={() => setRelatedOpen(!relatedOpen)}
+              >
+                <Layers size={14} />
+                <span>Related</span>
+              </button>
+              {relatedOpen && (
+                <div className="jk-dropdown jk-related-menu">
+                  <div className="jk-dropdown-head">More in {cat?.name}</div>
+                  {related.map((r) => (
+                    <button
+                      key={r.id}
+                      className="jk-dropdown-item"
+                      onClick={() => {
+                        setRelatedOpen(false);
+                        navigate({ page: 'tool', toolId: r.id, categoryId: r.category });
+                      }}
+                    >
+                      <span>{r.name}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  ))}
                   <button
-                    key={r.id}
-                    className="jk-dropdown-item"
+                    className="jk-dropdown-item jk-dropdown-all"
                     onClick={() => {
                       setRelatedOpen(false);
-                      navigate({ page: 'tool', toolId: r.id, categoryId: r.category });
+                      navigate({ page: 'category', categoryId: tool.category });
                     }}
                   >
-                    <span>{r.name}</span>
-                    <ArrowRight size={13} />
+                    <span>Browse all {cat?.name} →</span>
                   </button>
-                ))}
-                <button
-                  className="jk-dropdown-item jk-dropdown-all"
-                  onClick={() => {
-                    setRelatedOpen(false);
-                    navigate({ page: 'category', categoryId: tool.category });
-                  }}
-                >
-                  <span>Browse all {cat?.name} →</span>
-                </button>
-              </div>
-            )}
+                </div>
+              )}
+            </div>
           </div>
+        </div>
 
-          <span className={`jk-status-pill ${isCloudTool ? 'is-cloud' : 'is-local'}`}>
-            {isCloudTool ? <Cloud size={13} /> : <ShieldCheck size={13} />}
-            <span>{isCloudTool ? 'API Powered' : t(lang, 'localBadge')}</span>
+        <h1 className="jk-tool-h1">{tool.name}</h1>
+        <p className="jk-tool-desc">{tool.desc}</p>
+
+        <div className="jk-hero-meta-row">
+          <span className="jk-hero-stat-pill">
+            <CategoryIcon categoryId={tool.category} size={13} />
+            <span>{cat?.name}</span>
+          </span>
+          <span className="jk-meta-sep" aria-hidden="true">·</span>
+          <span className="jk-hero-local-note">
+            Everything runs locally · zero uploads
           </span>
         </div>
       </div>
@@ -95,32 +125,27 @@ export default function ToolShell({
 
       <div className="jk-tool-statusbar">
         <span>{statusText || 'Ready'}</span>
-        <span>
-          {isCloudTool
-            ? 'Processed via CutOutAI endpoint'
-            : t(lang, 'runsLocally')}
-        </span>
+        <span>{t(lang, 'runsLocally')}</span>
       </div>
 
       <div className="jk-card-box" style={{ display: 'flex', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ maxWidth: 680 }}>
           <strong style={{ fontSize: 13 }}>About {tool.name}</strong>
           <p className="jk-muted" style={{ marginTop: 2 }}>
-            {isCloudTool
-              ? 'Uses the configured CutOutAI endpoint only when you submit a file. Everything else stays in browser memory.'
-              : 'Runs locally inside your browser tab using JavaScript, Canvas, Web Crypto, Web Audio, or WebAssembly. No account, no daily cap, and zero watermarks.'}
+            Runs 100% in your browser memory using JavaScript, HTML5 Canvas, Web Crypto, Web Audio, pdf-lib, pdf.js, and JSZip. Zero external APIs, zero uploads, no account, and zero watermarks.
           </p>
         </div>
         <div className="jk-chip-grid">
           {tool.accepts?.map((acc) => (
-            <span key={acc} className="jk-pill-outline">{acc.toUpperCase()}</span>
+            <span key={acc} className="jk-meta-tag">{acc.toUpperCase()}</span>
           ))}
         </div>
       </div>
 
       <section className="jk-related-section">
-        <div className="jk-section-head">
-          <h2>Related Tools in {cat?.name}</h2>
+        <div className="jk-section-rule">
+          <h2>Related in {cat?.name}</h2>
+          <span className="jk-rule-line" />
           <button
             className="jk-link-btn"
             onClick={() => navigate({ page: 'category', categoryId: tool.category })}
@@ -144,6 +169,7 @@ export default function ToolShell({
               </div>
               <h3>{r.name}</h3>
               <p>{r.desc}</p>
+              <span className="jk-card-open">Open <ArrowRight size={13} /></span>
             </button>
           ))}
         </div>

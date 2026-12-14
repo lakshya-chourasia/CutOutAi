@@ -9,8 +9,10 @@ import {
   ShieldCheck,
   X,
   ChevronDown,
+  ArrowLeft,
 } from 'lucide-react';
 import {
+  CATEGORIES,
   CATEGORY_MAP,
   TOOL_MAP,
   SUPPORTED_LANGUAGES,
@@ -46,39 +48,73 @@ export default function Header({
   };
 
   const renderBreadcrumb = () => {
-    if (route.page === 'home') return <span>Dashboard</span>;
-    if (route.page === 'all-tools') return <span>All tools</span>;
-    if (route.page === 'recent') return <span>Recent</span>;
-    if (route.page === 'favorites') return <span>Favorites</span>;
-    if (route.page === 'privacy') return <span>Privacy Center</span>;
-    if (route.page === 'settings') return <span>Settings</span>;
-    if (route.page === 'about') return <span>About</span>;
-    if (route.page === 'blog') return <span>Blog</span>;
-    if (route.page === 'contact') return <span>Contact</span>;
-    if (route.page === 'category') {
-      const cat = CATEGORY_MAP[route.categoryId];
+    if (route.page === 'home') {
       return (
         <span className="jk-crumbs">
-          <button onClick={() => navigate({ page: 'all-tools' })}>Tools</button>
-          <span>/</span>
+          <strong>CutOutAI</strong>
+          <span className="jk-crumb-sep">|</span>
+          <span className="jk-crumb-muted">In-Memory Utility Studio</span>
+        </span>
+      );
+    }
+
+    const homeBtn = (
+      <button className="jk-back-home-btn" onClick={() => navigate({ page: 'home' })}>
+        <ArrowLeft size={13} />
+        <span>Home</span>
+      </button>
+    );
+
+    if (route.page === 'category') {
+      const cat = CATEGORY_MAP[route.categoryId];
+      const idx = CATEGORIES.findIndex((c) => c.id === route.categoryId);
+      const num = idx >= 0 ? `${String(idx + 1).padStart(2, '0')} / ${CATEGORIES.length}` : 'Category';
+      return (
+        <span className="jk-crumbs">
+          {homeBtn}
+          <span className="jk-crumb-sep">|</span>
+          <span className="jk-crumb-muted jk-tabular">{num} ·</span>
           <strong>{cat?.name || route.categoryId}</strong>
         </span>
       );
     }
+
     if (route.page === 'tool') {
       const tool = TOOL_MAP[route.toolId];
       const cat = CATEGORY_MAP[tool?.category || route.categoryId];
       return (
         <span className="jk-crumbs">
-          <button onClick={() => navigate({ page: 'category', categoryId: cat?.id })}>
-            {cat?.name || 'Tools'}
+          <button
+            className="jk-back-home-btn"
+            onClick={() => navigate({ page: 'category', categoryId: cat?.id || 'images' })}
+          >
+            <ArrowLeft size={13} />
+            <span>{cat?.name || 'Tools'}</span>
           </button>
-          <span>/</span>
+          <span className="jk-crumb-sep">|</span>
           <strong>{tool?.name || route.toolId}</strong>
         </span>
       );
     }
-    return <span>Dashboard</span>;
+
+    const pageLabels = {
+      'all-tools': 'All tools',
+      recent: 'Recent',
+      favorites: 'Favorites',
+      privacy: 'Privacy Center',
+      settings: 'Settings',
+      about: 'About',
+      blog: 'Blog & Guides',
+      contact: 'Contact',
+    };
+
+    return (
+      <span className="jk-crumbs">
+        {homeBtn}
+        <span className="jk-crumb-sep">|</span>
+        <strong>{pageLabels[route.page] || 'Studio'}</strong>
+      </span>
+    );
   };
 
   return (
@@ -132,15 +168,6 @@ export default function Header({
           </div>
 
           <button
-            className="jk-local-pill"
-            onClick={() => setLocalModalOpen(true)}
-            title="Local processing details"
-          >
-            <span className="jk-local-ring" />
-            <span>{t(lang, 'localBadge')}</span>
-          </button>
-
-          <button
             className="jk-icon-btn jk-btn-box"
             onClick={toggleTheme}
             title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
@@ -154,6 +181,15 @@ export default function Header({
             title="Settings"
           >
             <Settings size={15} />
+          </button>
+
+          <button
+            className="jk-local-pill"
+            onClick={() => setLocalModalOpen(true)}
+            title="100% In-Memory Local Processing"
+          >
+            <ShieldCheck size={14} className="jk-green-icon" />
+            <span>{t(lang, 'localBadge')}</span>
           </button>
         </div>
       </header>
@@ -171,10 +207,10 @@ export default function Header({
               </button>
             </div>
             <p className="jk-modal-body">
-              This operation runs inside your browser. Your file is not uploaded. No account. Recent files and saved projects stay in this browser’s storage until you clear them.
+              Every tool runs 100% in browser memory using HTML5 Canvas, Web Crypto, Web Audio, pdf-lib, pdf.js, and JSZip. Your files never leave your device, and no external APIs or uploads are used.
             </p>
             <p className="jk-modal-body" style={{ marginTop: 8 }}>
-              <strong>Cloud Exceptions:</strong> CutOutAI’s <em>AI Background Remover</em>, <em>Cloud PDF Converter</em>, and <em>HTTP Client</em> send requests only when you explicitly submit them.
+              Recent files, favorites, and saved drafts stay strictly inside your browser storage until you clear them in Settings.
             </p>
             <div className="jk-modal-actions">
               <button

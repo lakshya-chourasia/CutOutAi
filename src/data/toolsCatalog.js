@@ -15,28 +15,31 @@ export const CATEGORIES = [
   { id: 'media', name: 'Media', token: 'magenta', color: '#e2b1ec', desc: 'Audio trimmer, tone/noise/binaural/metronome, video frames, voice, webcam & screen capture.' },
 ];
 
-const t = (id, name, category, desc, engine, preset, accepts = ['any'], extraCats = [], opts = {}) => ({
-  id,
-  name,
-  category,
-  categories: [category, ...extraCats],
-  desc,
-  engine,
-  preset,
-  accepts,
-  popular: opts.popular || null,
-  featured: Boolean(opts.featured),
-  tags: [name.toLowerCase(), category, ...(opts.tags || [])],
-});
+const t = (id, name, category, desc, engine, preset, accepts = ['any'], ...rest) => {
+  const opts = rest[1] || {};
+  return {
+    id,
+    name,
+    category,
+    categories: [category],
+    desc,
+    engine,
+    preset,
+    accepts,
+    popular: opts.popular || null,
+    featured: Boolean(opts.featured),
+    tags: [name.toLowerCase(), category, ...(opts.tags || [])],
+  };
+};
 
-// Exact 551 unique tools (87 Images + 63 PDF + 25 Data + 91 Developer + 61 Text + 33 Design + 12 Files + 79 Utilities + 23 Business + 17 Social + 20 Security + 40 Media = 551)
-// Cross-listings produce exact Jellykit sidebar totals: 100 / 64 / 38 / 134 / 69 / 45 / 17 / 91 / 32 / 33 / 36 / 41
+// Strict 1-to-1 category ownership — every tool belongs exclusively to its own section
 export const TOOLS = [
   // ═══ IMAGES (87 primary + 13 cross-listed = 100) ════════════════════════════
-  t('ai-bg-remover', 'AI Background Remover', 'images', 'Remove image backgrounds instantly with AI. Export transparent PNGs or portrait bokeh blur.', 'cutout-bg', null, ['image'], [], { popular: 1, featured: true, tags: ['cutout', 'transparent', 'blur'] }),
+  t('ai-bg-remover', 'Background Remover Studio', 'images', 'Remove image backgrounds 100% locally in browser memory with edge detection, touch-up brush & portrait bokeh blur.', 'cutout-bg', null, ['image'], [], { popular: 1, featured: true, tags: ['cutout', 'transparent', 'blur', 'bg'] }),
   t('photo-editor', 'Photo Editor', 'images', 'Full photo editor: crop, rotate, flip, light/color adjustments, 18 filters, draw & export.', 'image-editor', 'editor', ['image'], [], { popular: 2, featured: true }),
   t('screenshot-studio', 'Screenshot Studio', 'images', 'Wrap screenshots in macOS, Windows, Browser, Phone or Laptop frames with gradients & shadows.', 'image-mockup', 'macos', ['image'], ['social', 'design'], { popular: 3, featured: true }),
-  t('image-compress', 'Image Compressor', 'images', 'Compress JPG, PNG, and WebP locally with quality & max-dimension controls while stripping EXIF.', 'image-batch', 'compress', ['image'], [], { popular: 4, featured: true }),
+  t('image-compress', 'Image Compressor', 'images', 'Compress JPG, PNG, and WebP locally with quality, Exact Target KB solver (20/50/100 KB) & EXIF strip.', 'image-batch', 'compress', ['image'], [], { popular: 4, featured: true, tags: ['kb', 'exam', 'passport', 'reduce'] }),
+  t('exam-photo-kb', 'Exam Photo KB Compressor (20/50/100 KB)', 'images', 'Compress passport & exam form photos to exact 20 KB, 50 KB, or 100 KB targets 100% locally in memory.', 'image-batch', 'exam-kb', ['image'], ['utilities'], { tags: ['exam', 'kb', '20kb', '50kb', '100kb', 'passport', 'ssc', 'upsc'] }),
   t('image-converter', 'Image Converter', 'images', 'Convert between JPG, PNG, WebP, BMP, and GIF locally with batch ZIP export.', 'image-batch', 'convert', ['image'], [], { popular: 10, featured: true }),
   t('image-resizer', 'Image Resizer', 'images', 'Resize images to exact dimensions or preset widths locally.', 'image-batch', 'resize', ['image']),
   t('image-cropper', 'Image Cropper', 'images', 'Crop images to 1:1, 16:9, 4:3, 9:16, or custom ratios.', 'image-editor', 'crop', ['image']),
@@ -79,7 +82,7 @@ export const TOOLS = [
   t('gamma-correction', 'Gamma Correction', 'images', 'Fine-tune midtone brightness using a gamma curve.', 'image-editor', 'gamma', ['image']),
   t('hue-shift', 'Hue Shift', 'images', 'Rotate colors around the HSL hue wheel.', 'image-editor', 'hue', ['image']),
   t('solarize', 'Solarize', 'images', 'Apply Sabattier-style solarization tone reversal.', 'image-editor', 'solarize', ['image']),
-  t('color-blindness-check-img', 'Color Blindness Check (Image)', 'images', 'Check color contrast and accessibility.', 'design-a11y', null, ['image']),
+  t('color-blindness-check-img', 'Color Blindness Check (Image)', 'images', 'Simulate Protanopia, Deuteranopia, Tritanopia & Achromatopsia on real photos side-by-side.', 'design-colorblind-sim', null, ['image']),
   t('image-viewer', 'Image Viewer', 'images', 'View, zoom, inspect, and convert images locally.', 'image-editor', 'editor', ['image']),
   t('rotate-flip-crop-batch', 'Rotate Flip & Crop (Batch)', 'images', 'Rotate, flip, and crop images cleanly.', 'image-editor', 'rotate', ['image']),
   t('image-flipper', 'Image Flipper', 'images', 'Flip images horizontally or vertically.', 'image-editor', 'flip', ['image']),
@@ -120,13 +123,16 @@ export const TOOLS = [
   t('image-to-ascii', 'Image to ASCII Art', 'images', 'Convert any image into monospace ASCII character art.', 'image-ascii', null, ['image']),
   t('sprite-sheet-generator', 'Sprite Sheet Generator', 'images', 'Pack multiple sprites into a grid contact sheet PNG.', 'image-combine', 'grid', ['image']),
   t('placeholder-image', 'Placeholder Image Generator', 'images', 'Create custom-sized PNG placeholder images with dimensions label.', 'image-base64', null, ['any']),
+  t('passport-sheet-maker', 'Passport & ID Photo Sheet Maker', 'images', 'Arrange 300 DPI passport/visa/PAN photos onto 4×6, A4, or Letter print sheets with cut guides (PNG & PDF).', 'image-passport-sheet', null, ['image'], [], { featured: true, tags: ['passport', 'visa', 'id', 'print', 'sheet', '300dpi'] }),
+  t('image-upscaler', 'Image Upscaler & Detail Enhancer', 'images', 'Upscale images 2×, 3×, or 4× in browser memory with unsharp mask sharpening, denoise & split comparison.', 'image-upscaler', null, ['image'], [], { tags: ['upscale', 'sharpen', 'enhance', 'hd', '4k'] }),
+  t('exif-inspector', 'EXIF Metadata Inspector & Stripper', 'images', 'Read camera model, shutter, ISO, lens & GPS coordinates directly from JPEG/PNG headers and export clean stripped copies.', 'image-exif', null, ['image'], [], { tags: ['exif', 'gps', 'camera', 'metadata', 'privacy'] }),
 
   // ═══ PDF (63 primary + 1 cross-listed = 64) ═════════════════════════════════
   t('images-to-pdf', 'Images to PDF', 'pdf', 'Convert JPG, PNG, and WebP images into a single A4/Letter/Fit PDF.', 'images-to-pdf', null, ['image'], ['images']),
   t('pdf-editor', 'PDF Editor', 'pdf', '3-pane PDF editor: start blank or upload PDFs, draw, add text, redact, sign & export.', 'pdf-editor', null, ['pdf'], [], { popular: 5, featured: true }),
   t('pdf-studio', 'PDF Studio', 'pdf', 'Complete visual PDF workspace for editing, annotating, and organizing pages.', 'pdf-editor', null, ['pdf'], [], { featured: true }),
   t('pdf-viewer', 'PDF Viewer', 'pdf', 'Inspect and view every PDF page cleanly in your browser.', 'pdf-organizer', null, ['pdf']),
-  t('compress-pdf', 'Compress PDF', 'pdf', 'Optimize and re-save PDF pages locally or via Cloud PDF tools.', 'pdf-layout', null, ['pdf'], [], { popular: 7 }),
+  t('compress-pdf', 'Compress PDF', 'pdf', 'Compress PDF pages locally with DPI & JPEG quality controls and live byte savings.', 'pdf-compress', null, ['pdf'], [], { popular: 7 }),
   t('pdf-merge', 'Merge PDF', 'pdf', 'Combine multiple PDFs into one document with reordering.', 'pdf-merge', null, ['pdf'], [], { popular: 6, featured: true }),
   t('split-pdf', 'Split PDF', 'pdf', 'Split a PDF by selecting and exporting specific pages.', 'pdf-organizer', null, ['pdf']),
   t('extract-pages', 'Extract Pages', 'pdf', 'Extract chosen pages from a PDF into a new document.', 'pdf-organizer', null, ['pdf']),
@@ -149,12 +155,13 @@ export const TOOLS = [
   t('extract-pdf-images', 'Extract PDF Images', 'pdf', 'Render and export PDF pages as images.', 'pdf-to-images', 'png', ['pdf'], ['images']),
   t('pdf-screenshot', 'PDF Screenshot', 'pdf', 'Capture high-resolution PNG screenshots of PDF pages.', 'pdf-to-images', 'png', ['pdf']),
   t('remove-pages-range', 'Remove Pages by Range', 'pdf', 'Remove selected pages or odd/even pages.', 'pdf-organizer', null, ['pdf']),
-  t('compare-pdfs', 'Compare PDFs', 'pdf', 'Extract PDF text to compare documents.', 'pdf-to-text', null, ['pdf']),
-  t('redact-pdf', 'Redact PDF (secure)', 'pdf', 'Draw opaque black redaction boxes and flatten pages into images.', 'pdf-editor', null, ['pdf'], ['security']),
+  t('compare-pdfs', 'Compare PDFs', 'pdf', 'Compare two PDF documents side-by-side with line-level diff highlighting.', 'pdf-compare', null, ['pdf']),
+  t('redact-pdf', 'Redact PDF (Secure Flatten)', 'pdf', 'Draw opaque black redaction boxes and permanently raster-flatten every page in memory.', 'pdf-redact', null, ['pdf'], ['security']),
   t('pdf-header-footer', 'PDF Header & Footer', 'pdf', 'Add custom text headers and page-number footers.', 'pdf-stamp', null, ['pdf']),
   t('add-date-pdf', 'Add Date to PDF', 'pdf', 'Stamp dates or text annotations onto PDF pages.', 'pdf-editor', null, ['pdf']),
-  t('bates-numbering', 'Bates Numbering', 'pdf', 'Add sequential page numbering across legal/business PDFs.', 'pdf-stamp', null, ['pdf']),
-  t('flatten-pdf-form', 'Flatten PDF Form', 'pdf', 'Flatten PDF pages into static rasterized PDFs.', 'pdf-editor', null, ['pdf']),
+  t('bates-numbering', 'Bates Numbering', 'pdf', 'Stamp zero-padded sequential Bates numbers across legal & audit PDFs locally.', 'pdf-bates', null, ['pdf']),
+  t('pdf-grayscale', 'PDF to Grayscale / B&W', 'pdf', 'Convert color PDFs to ink-saving grayscale or 1-bit high-contrast B&W locally.', 'pdf-grayscale', null, ['pdf']),
+  t('flatten-pdf-form', 'Flatten PDF Form', 'pdf', 'Flatten PDF pages into static rasterized PDFs.', 'pdf-redact', null, ['pdf']),
   t('pdf-structure-inspector', 'PDF Structure Inspector', 'pdf', 'Inspect PDF metadata and page tree dimensions.', 'pdf-inspector', null, ['pdf']),
   t('pdf-page-counter', 'PDF Page Counter', 'pdf', 'Count total pages in any PDF instantaneously.', 'pdf-inspector', null, ['pdf']),
   t('pdf-page-size', 'PDF Page Size & Orientation', 'pdf', 'Check exact PDF page width and height in points.', 'pdf-inspector', null, ['pdf']),
@@ -164,12 +171,13 @@ export const TOOLS = [
   t('pdf-color-space', 'PDF Color Space Inspector', 'pdf', 'Inspect PDF pages and render color output.', 'pdf-to-images', null, ['pdf']),
   t('text-to-pdf', 'Text to PDF', 'pdf', 'Convert plain text into a clean A4 PDF locally.', 'text-to-pdf', null, ['text']),
   t('markdown-to-pdf', 'Markdown to PDF', 'pdf', 'Convert Markdown notes into a downloadable PDF.', 'text-to-pdf', null, ['markdown', 'text'], ['text']),
-  t('word-to-pdf', 'Word to PDF (DOCX)', 'pdf', 'Convert DOCX/DOC files to PDF via CutOutAI Cloud PDF.', 'cutout-pdf', 'word-to-pdf', ['any']),
-  t('ppt-to-pdf', 'PowerPoint to PDF (PPTX)', 'pdf', 'Convert PPTX/PPT presentations to PDF via CutOutAI Cloud PDF.', 'cutout-pdf', 'ppt-to-pdf', ['any']),
-  t('excel-to-pdf', 'Excel to PDF (XLSX/CSV)', 'pdf', 'Convert XLSX/XLS spreadsheets to PDF via CutOutAI Cloud PDF.', 'cutout-pdf', 'excel-to-pdf', ['any']),
-  t('html-to-pdf', 'HTML to PDF', 'pdf', 'Convert HTML documents to PDF via CutOutAI Cloud PDF.', 'cutout-pdf', 'html-to-pdf', ['any']),
+  t('cloud-pdf-converter', 'Office & HTML PDF Converter', 'pdf', 'Convert Word (DOCX), PowerPoint (PPTX), Excel (XLSX), HTML & PDFs 100% locally in browser memory.', 'cutout-pdf', 'word-to-pdf', ['pdf', 'any'], [], { featured: true }),
+  t('word-to-pdf', 'Word to PDF (DOCX)', 'pdf', 'Convert DOCX/TXT files to PDF 100% locally in browser memory.', 'cutout-pdf', 'word-to-pdf', ['any']),
+  t('ppt-to-pdf', 'PowerPoint to PDF (PPTX)', 'pdf', 'Convert PPTX slide decks to PDF 100% locally in browser memory.', 'cutout-pdf', 'ppt-to-pdf', ['any']),
+  t('excel-to-pdf', 'Excel to PDF (XLSX/CSV)', 'pdf', 'Convert XLSX/CSV spreadsheets to PDF 100% locally in browser memory.', 'cutout-pdf', 'excel-to-pdf', ['any']),
+  t('html-to-pdf', 'HTML to PDF', 'pdf', 'Convert HTML documents to PDF 100% locally in browser memory.', 'cutout-pdf', 'html-to-pdf', ['any']),
   t('pdf-word-counter', 'PDF Word Counter', 'pdf', 'Count words, characters, and pages inside a PDF locally.', 'pdf-to-text', null, ['pdf']),
-  t('pdf-to-html', 'PDF to Word / Office', 'pdf', 'Convert PDFs to editable Word/PPT/Excel via CutOutAI Cloud PDF.', 'cutout-pdf', 'pdf-to-word', ['pdf']),
+  t('pdf-to-html', 'PDF to Word / HTML / CSV', 'pdf', 'Extract PDF content into Word (.doc), HTML, or CSV locally in browser memory.', 'cutout-pdf', 'pdf-to-word', ['pdf']),
   t('pdf-presentation-mode', 'PDF Presentation Mode', 'pdf', 'Preview PDF pages cleanly in the studio.', 'pdf-editor', null, ['pdf']),
   t('pdf-to-webp', 'PDF to WebP', 'pdf', 'Render PDF pages into lightweight WebP images.', 'pdf-to-images', 'webp', ['pdf']),
   t('pdf-to-jpg', 'PDF to JPG', 'pdf', 'Render PDF pages into JPG images.', 'pdf-to-images', 'jpeg', ['pdf']),
@@ -181,10 +189,14 @@ export const TOOLS = [
   t('restrict-pdf-permissions', 'PDF Redact & Flatten', 'pdf', 'Flatten and redact sensitive PDFs into raster pages.', 'pdf-editor', null, ['pdf']),
   t('nup-pdf', 'N-up PDF (2 / 4 Pages per Sheet)', 'pdf', 'Arrange 2 or 4 PDF pages onto a single A4/Letter sheet.', 'pdf-layout', 'nup2', ['pdf']),
   t('pdf-booklet-maker', 'PDF Booklet Maker (4-up)', 'pdf', 'Lay out 4 PDF pages per sheet for compact printing.', 'pdf-layout', 'nup4', ['pdf']),
-  t('crop-pdf', 'Crop / Fit PDF Pages', 'pdf', 'Fit PDF pages cleanly onto standard A4/Letter/A5 sheets.', 'pdf-layout', null, ['pdf']),
+  t('crop-pdf', 'Crop PDF Margins', 'pdf', 'Visually trim top, right, bottom, and left page margins with real PDF CropBox geometry.', 'pdf-crop', null, ['pdf']),
   t('resize-pdf-pages', 'Resize PDF Pages (A4/Letter/A3/A5)', 'pdf', 'Standardize PDF page sizes to A4, Letter, A3, A5, or Legal.', 'pdf-layout', null, ['pdf']),
   t('add-margins-pdf', 'Add Margins to PDF', 'pdf', 'Scale pages cleanly inside standard page margins.', 'pdf-layout', null, ['pdf']),
   t('merge-front-back-scans', 'Merge Front & Back Scans', 'pdf', 'Merge and reorder front and back PDF scan pages.', 'pdf-merge', null, ['pdf']),
+  t('pdf-form-filler', 'PDF Interactive Form Filler', 'pdf', 'Detect and fill AcroForm text inputs, checkboxes, and dropdowns inside PDFs with optional flattening.', 'pdf-form-filler', null, ['pdf'], [], { featured: true, tags: ['form', 'acroform', 'fill', 'flatten'] }),
+  t('pdf-to-long-image', 'PDF to Long Scrolling Image', 'pdf', 'Stitch every PDF page vertically into one continuous high-res PNG or JPG image.', 'pdf-long-image', null, ['pdf'], [], { tags: ['long', 'stitch', 'scroll', 'png', 'jpg'] }),
+  t('pdf-split-size', 'Split PDF by Target Size (KB/MB)', 'pdf', 'Automatically split large PDFs into size-capped chunks (e.g. under 1 MB or 2 MB) for portal uploads.', 'pdf-split-size', null, ['pdf'], [], { tags: ['split', 'size', 'kb', 'mb', 'chunk', 'portal'] }),
+  t('pdf-bookmarks', 'PDF Table of Contents & Metadata', 'pdf', 'Edit PDF document metadata and prepend a formatted vector Table of Contents cover page locally.', 'pdf-bookmarks', null, ['pdf'], [], { tags: ['toc', 'bookmarks', 'outline', 'metadata'] }),
 
   // ═══ DATA (25 primary + 13 cross-listed = 38) ═══════════════════════════════
   t('csv-studio', 'CSV Studio', 'data', 'Inspect, sort, filter, clean (trim, dedupe, undo), chart & export CSV/JSON.', 'csv-studio', null, ['csv', 'text'], [], { popular: 12, featured: true }),
@@ -212,6 +224,8 @@ export const TOOLS = [
   t('statistics-calculator', 'Statistics Calculator', 'data', 'Compute mean, median, variance, min, max & sum from datasets.', 'stats-calc', null, ['text', 'csv'], ['utilities']),
   t('std-dev-calculator', 'Standard Deviation Calculator', 'data', 'Calculate population standard deviation and variance.', 'stats-calc', null, ['text']),
   t('percentile-calculator', 'Summary & Dispersion Calculator', 'data', 'Analyze numeric distributions locally.', 'stats-calc', null, ['text']),
+  t('csv-pivot-table', 'CSV / JSON Pivot Table & Group-By', 'data', 'Aggregate CSV or JSON datasets by group column with Sum, Average, Count, Min, Max & CSV/JSON export.', 'data-pivot', null, ['csv', 'json'], [], { featured: true, tags: ['pivot', 'groupby', 'aggregate', 'sum', 'analytics'] }),
+  t('xlsx-viewer-converter', 'Excel (.XLSX) Viewer & Converter', 'data', 'Inspect multi-sheet .xlsx workbooks in browser memory with search and instant CSV/JSON export.', 'data-xlsx', null, ['xlsx', 'any'], [], { featured: true, tags: ['excel', 'xlsx', 'spreadsheet', 'workbook', 'sheet'] }),
 
   // ═══ DEVELOPER (91 primary + 43 cross-listed = 134) ═════════════════════════
   t('regex-tester', 'Regex Tester', 'developer', 'Test regular expressions with flags (g/i/m/s/u), capture groups & replace.', 'dev-regex', null, ['text'], ['text'], { popular: 20, featured: true }),
@@ -257,7 +271,7 @@ export const TOOLS = [
   t('json-unflatten', 'JSON Beautify / Restructure', 'developer', 'Format and inspect structured JSON objects.', 'json-studio', null, ['json'], ['data']),
   t('json-escape', 'JSON / String Escape', 'developer', 'Escape text or JSON cleanly.', 'dev-encoders', 'html:encode', ['text'], ['data']),
   t('json-unescape', 'JSON / String Unescape', 'developer', 'Unescape encoded strings.', 'dev-encoders', 'html:decode', ['text'], ['data']),
-  t('jsonpath-tester', 'JSONPath Tester', 'developer', 'Query JSON structures using JSONPath expressions (e.g. $.features[*]).', 'json-studio', 'jsonpath', ['json'], ['data']),
+  t('jsonpath-tester', 'JSONPath Query Tester', 'developer', 'Query nested JSON payloads with JSONPath expressions ($.store.books[*], recursive ..key, and filters).', 'data-jsonpath', null, ['json', 'text'], [], { tags: ['jsonpath', 'query', 'filter', 'json'] }),
   t('json-to-typescript', 'JSON to TypeScript', 'developer', 'Generate TypeScript interfaces directly from JSON objects.', 'json-studio', null, ['json'], ['data']),
   t('url-parser', 'URL Parser', 'developer', 'Break down URL host, path, and query parameters.', 'dev-url', null, ['url', 'text']),
   t('url-cleaner', 'URL Cleaner', 'developer', 'Strip tracking parameters like utm_*, fbclid, and gclid.', 'dev-url', null, ['url', 'text']),
@@ -265,13 +279,13 @@ export const TOOLS = [
   t('query-string-builder', 'Query String Builder', 'developer', 'Append query parameters to any base URL.', 'dev-url', null, ['url']),
   t('query-string-parser', 'Query String Parser', 'developer', 'Parse every URL query key/value pair.', 'dev-url', null, ['url']),
   t('utm-link-builder', 'UTM Link Builder', 'developer', 'Build tagged utm_source / utm_medium / utm_campaign URLs.', 'dev-url', null, ['url'], ['social']),
-  t('http-client', 'HTTP Client', 'developer', 'Send GET/POST/PUT/DELETE requests from your browser.', 'dev-http', null, ['url']),
-  t('curl-converter', 'cURL Converter & Generator', 'developer', 'Generate cURL commands from HTTP requests.', 'dev-http', null, ['url']),
-  t('curl-generator', 'cURL Generator', 'developer', 'Copy ready-to-run cURL commands.', 'dev-http', null, ['url']),
-  t('fetch-generator', 'fetch() / HTTP Tester', 'developer', 'Test fetch endpoints live in browser.', 'dev-http', null, ['url']),
-  t('axios-generator', 'API Request Tester', 'developer', 'Send live API requests and inspect responses.', 'dev-http', null, ['url']),
-  t('httpie-generator', 'REST Endpoint Inspector', 'developer', 'Inspect REST HTTP responses.', 'dev-http', null, ['url']),
-  t('http-headers-ref', 'HTTP Headers & Methods', 'developer', 'Test HTTP methods and inspect status responses.', 'dev-http', null, ['any']),
+  t('http-client', 'HTTP Request Builder', 'developer', 'Design HTTP requests, validate payloads & export cURL/fetch/Axios/Python snippets locally.', 'dev-http', null, ['url']),
+  t('curl-converter', 'cURL Converter & Generator', 'developer', 'Generate cURL commands from HTTP requests offline.', 'dev-http', null, ['url']),
+  t('curl-generator', 'cURL Generator', 'developer', 'Copy ready-to-run cURL commands locally.', 'dev-http', null, ['url']),
+  t('fetch-generator', 'fetch() Code Generator', 'developer', 'Generate JavaScript fetch() request snippets & dry-run locally.', 'dev-http', null, ['url']),
+  t('axios-generator', 'Axios Request Generator', 'developer', 'Build Axios HTTP client snippets & validate JSON bodies locally.', 'dev-http', null, ['url']),
+  t('httpie-generator', 'HTTPie Request Builder', 'developer', 'Generate clean HTTPie CLI snippets locally in browser memory.', 'dev-http', null, ['url']),
+  t('http-headers-ref', 'HTTP Headers & Methods', 'developer', 'Build HTTP headers, methods, and validate payloads offline.', 'dev-http', null, ['any']),
   t('git-command-ref', 'Developer Text & Diff Tools', 'developer', 'Compare config and code changes side by side.', 'dev-diff', null, ['text']),
   t('ascii-table', 'ASCII Table (32–126)', 'developer', 'Browse printable ASCII decimal, hex, and character values.', 'dev-sys', 'ascii', ['text']),
   t('gitignore-generator', 'Mock & Config Generator', 'developer', 'Generate sample structured data files.', 'mock-data', null, ['any']),
@@ -297,7 +311,7 @@ export const TOOLS = [
   t('regex-escape', 'Regex Escape & Tester', 'developer', 'Test and debug regular expressions.', 'dev-regex', null, ['text']),
   t('regex-splitter', 'Regex Replace & Splitter', 'developer', 'Match and replace strings using regular expressions.', 'dev-regex', null, ['text']),
   t('regex-match-extractor', 'Regex Match Extractor', 'developer', 'Extract all regex matches and capture groups.', 'dev-regex', null, ['text']),
-  t('jwt-signer', 'JWT Generator / Signer (HS256)', 'developer', 'Sign HS256 JWT tokens locally using Web Crypto.', 'dev-jwt', null, ['jwt', 'text'], ['security']),
+  t('jwt-signer', 'JWT Signer & Verifier (HS256/384/512)', 'developer', 'Sign and cryptographically verify HS256, HS384, and HS512 JWT tokens locally via Web Crypto.', 'dev-jwt-signer', null, ['jwt', 'text'], [], { tags: ['jwt', 'hmac', 'hs256', 'verify', 'sign'] }),
   t('subnet-cidr-calc', 'Subnet / CIDR Calculator', 'developer', 'Compute usable hosts and total IPv4 addresses for any CIDR block.', 'dev-sys', null, ['any']),
   t('subnet-splitter', 'Subnet Splitter & Info', 'developer', 'Calculate IPv4 CIDR subnet capacities.', 'dev-sys', null, ['any']),
   t('ip-range-cidr', 'IPv4 Network Calculator', 'developer', 'Inspect network prefixes and host counts.', 'dev-sys', null, ['any']),
@@ -305,11 +319,15 @@ export const TOOLS = [
   t('ip-address-converter', 'Binary / Hex IP Converter', 'developer', 'Convert numbers across Binary, Octal, Decimal, and Hex.', 'util-misc', null, ['any']),
   t('chmod-calculator', 'chmod Calculator', 'developer', 'Pick and verify Unix chmod octal permissions (755, 644, 700...).', 'dev-sys', 'chmod', ['any']),
   t('code-to-image', 'Code to Image', 'developer', 'Render code snippets into styled macOS-window PNG cards.', 'dev-code-img', null, ['text'], ['images', 'social']),
+  t('openapi-viewer', 'OpenAPI / Swagger Spec Viewer', 'developer', 'Browse OpenAPI 3.x endpoints, inspect parameters/responses, and copy ready-to-run cURL commands.', 'dev-openapi', null, ['json', 'text'], [], { featured: true, tags: ['openapi', 'swagger', 'api', 'docs', 'curl'] }),
+  t('graphql-formatter', 'GraphQL Formatter & Schema Inspector', 'developer', 'Beautify, minify, and extract operations, types, and fragments from GraphQL queries & SDL.', 'dev-graphql', null, ['text'], [], { tags: ['graphql', 'gql', 'schema', 'formatter'] }),
+  t('env-diff-validator', '.ENV Diff & Secret Validator', 'developer', 'Compare .env.example vs .env.local to find missing, extra, duplicate, empty keys & exposed secrets.', 'dev-env-diff', null, ['text'], [], { tags: ['env', 'dotenv', 'diff', 'secrets', 'config'] }),
+  t('css-layout-playground', 'CSS Grid & Flexbox Playground', 'developer', 'Visually configure CSS Grid and Flexbox containers with live item preview and copyable CSS.', 'dev-css-layout', null, ['any'], [], { tags: ['css', 'grid', 'flexbox', 'layout', 'playground'] }),
 
   // ═══ TEXT (61 primary + 8 cross-listed = 69) ════════════════════════════════
   t('markdown-editor', 'Markdown Editor', 'text', 'Split-pane Markdown editor with live sanitized preview, HTML & .md export.', 'text-markdown', null, ['markdown', 'text'], ['developer'], { popular: 18, featured: true }),
   t('markdown-preview', 'Markdown Preview', 'text', 'Render Markdown safely with instant HTML preview.', 'text-markdown', null, ['markdown', 'text']),
-  t('latex-editor', 'LaTeX & Document Notes to PDF', 'text', 'Draft formatted text notes and export directly to PDF.', 'text-to-pdf', null, ['text'], ['pdf']),
+  t('latex-editor', 'LaTeX & Markdown Math Editor', 'text', 'Write LaTeX equations & Markdown notes with live preview and HTML/PDF export.', 'text-markdown', 'latex', ['text'], ['pdf']),
   t('text-cleaner', 'Text Cleaner', 'text', 'Dedupe, sort, trim, straighten quotes, strip HTML & clean text.', 'text-cleaner', null, ['text'], [], { featured: true }),
   t('text-analyzer', 'Text Analyzer', 'text', 'Analyze word frequency, reading time, sentences & character counts.', 'text-analyzer', null, ['text']),
   t('word-counter', 'Word Counter', 'text', 'Count words, characters, sentences, paragraphs & reading time.', 'text-analyzer', null, ['text'], [], { featured: true }),
@@ -335,7 +353,7 @@ export const TOOLS = [
   t('line-numbers', 'Line Numbers', 'text', 'Prepend numbered prefixes to every line of text.', 'text-cleaner', null, ['text']),
   t('whitespace-visualizer', 'Whitespace & Trim Cleaner', 'text', 'Trim and normalize whitespace across lines.', 'text-cleaner', null, ['text']),
   t('markdown-to-html', 'Markdown to HTML', 'text', 'Convert Markdown syntax into clean HTML and copy.', 'text-markdown', null, ['markdown', 'text']),
-  t('html-to-markdown', 'Strip HTML to Plain Text', 'text', 'Strip HTML tags cleanly from pasted markup.', 'text-cleaner', null, ['text']),
+  t('html-to-markdown', 'HTML to Markdown', 'text', 'Convert HTML markup into clean Markdown syntax locally.', 'text-markdown', 'html-to-md', ['text']),
   t('markdown-toc', 'Markdown Document Outliner', 'text', 'Write and preview Markdown with headings.', 'text-markdown', null, ['markdown']),
   t('markdown-links', 'Markdown Link Extractor', 'text', 'Extract all URLs from Markdown documents.', 'text-extract', 'urls', ['markdown', 'text']),
   t('markdown-formatter', 'Markdown Formatter', 'text', 'Edit and export clean .md files.', 'text-markdown', null, ['markdown']),
@@ -371,7 +389,7 @@ export const TOOLS = [
 
   // ═══ DESIGN (33 primary + 12 cross-listed = 45) ═════════════════════════════
   t('color-tools', 'Color Picker', 'design', 'Pick colors, convert HEX/RGB/HSL, and generate 50–900 shade scales.', 'design-color', null, ['any'], ['developer'], { popular: 13, featured: true }),
-  t('palette-generator', 'Palette Generator', 'design', 'Generate balanced 50–900 Tailwind-style color ramps.', 'design-color', null, ['any'], [], { featured: true }),
+  t('palette-generator', 'Palette Generator', 'design', 'Generate balanced 50–900 Tailwind-style color ramps.', 'design-color', null, ['any']),
   t('gradient-generator', 'Gradient Generator', 'design', 'Create Linear, Radial, and Conic CSS gradients & export 1600×900 PNGs.', 'design-gradient', null, ['any'], ['images'], { popular: 19, featured: true }),
   t('shadow-generator', 'Shadow Generator', 'design', 'Tune CSS box-shadow blur and spread with live preview.', 'design-css', null, ['any'], ['developer']),
   t('border-radius', 'Border Radius', 'design', 'Preview and copy CSS border-radius values.', 'design-css', null, ['any']),
@@ -379,7 +397,8 @@ export const TOOLS = [
   t('type-scale', 'Type Scale', 'design', 'Compute Golden Ratio typography scale sizes.', 'design-a11y', null, ['any']),
   t('font-pairing', 'Typography & Contrast Studio', 'design', 'Pair text and background colors with readable type scales.', 'design-a11y', null, ['any']),
   t('font-preview', 'Text & Font Scale Preview', 'design', 'Preview heading/body contrast and font sizes.', 'design-a11y', null, ['any']),
-  t('svg-viewer', 'SVG Viewer', 'design', 'Safely preview SVG markup (scripts stripped) on checkerboard.', 'design-svg', null, ['svg', 'text']),
+  t('svg-viewer', 'SVG Viewer', 'design', 'Safely preview SVG markup (scripts stripped) on checkerboard.', 'design-svg', null, ['svg', 'text'], [], { featured: true }),
+  t('design-signature', 'E-Signature Maker (SVG / PNG)', 'design', 'Draw crisp handwritten signatures and export transparent PNG or scalable vector SVG.', 'design-signature', null, ['any'], ['pdf', 'business']),
   t('svg-optimizer', 'SVG Optimizer', 'design', 'Minify whitespace and clean unsafe attributes from SVG code.', 'design-svg', null, ['svg', 'text']),
   t('svg-to-png', 'SVG to PNG', 'design', 'Render any SVG vector directly to a transparent PNG file.', 'design-svg', null, ['svg', 'text'], ['images']),
   t('svg-inspector', 'SVG Inspector', 'design', 'Inspect and export SVG vector graphics.', 'design-svg', null, ['svg']),
@@ -393,9 +412,9 @@ export const TOOLS = [
   t('css-noise-gen', 'Noise Texture Generator', 'design', 'Add subtle film grain noise onto images.', 'image-editor', 'grain', ['image'], ['images']),
   t('css-clamp-gen', 'CSS clamp() Generator', 'design', 'Compute fluid responsive clamp(min, vw, max) CSS declarations.', 'design-css', null, ['any'], ['developer']),
   t('responsive-font-calc', 'Responsive Font Calculator', 'design', 'Calculate responsive min/max viewport font sizing.', 'design-css', null, ['any']),
-  t('color-blindness-sim', 'Color Blindness Simulator', 'design', 'Verify foreground/background WCAG accessibility.', 'design-a11y', null, ['any'], ['images']),
+  t('color-blindness-sim', 'Color Blindness Simulator', 'design', 'Simulate Protanopia, Deuteranopia, Tritanopia & Achromatopsia on real uploaded photos side-by-side.', 'design-colorblind-sim', null, ['image', 'any'], [], { tags: ['accessibility', 'colorblind', 'deuteranopia', 'protanopia'] }),
   t('background-generator', 'Background Generator', 'design', 'Generate solid, linear, radial, and conic backgrounds.', 'design-gradient', null, ['any'], ['images']),
-  t('mesh-gradient-gen', 'Mesh Gradient Generator', 'design', 'Create smooth two-tone gradient wallpapers and export PNG.', 'design-gradient', null, ['any'], ['images']),
+  t('mesh-gradient-gen', 'Mesh Gradient Studio', 'design', 'Compose multi-orb organic mesh gradients with interactive X/Y/radius controls and export 1080p PNG or SVG.', 'design-mesh-gradient', null, ['any'], [], { featured: true, tags: ['mesh', 'gradient', 'wallpaper', 'svg', 'png'] }),
   t('pattern-generator', 'Social & Pattern Canvas', 'design', 'Design social backgrounds and gradients.', 'social-maker', 'og', ['any'], []),
   t('css-pattern-gen', 'CSS Gradient Pattern', 'design', 'Generate conic & linear CSS backgrounds.', 'design-gradient', null, ['any'], []),
   t('px-rem-converter', 'px ⇄ rem / clamp() Calculator', 'design', 'Convert pixel font sizes into rem and fluid clamp() rules.', 'design-css', null, ['any']),
@@ -403,6 +422,7 @@ export const TOOLS = [
   t('8px-grid-calc', '8px Grid & Type Scale', 'design', 'Verify modular design scale steps.', 'design-a11y', null, ['any']),
   t('golden-ratio-calc', 'Golden Ratio Calculator', 'design', 'Preview 1.25 / 1.618 modular typography steps.', 'design-a11y', null, ['any']),
   t('color-harmonies', 'Color Harmonies & Swatches', 'design', 'Inspect color formats and 50–900 palettes.', 'design-color', null, ['any']),
+  t('font-inspector', 'Font Inspector & Pairing Studio', 'design', 'Load local .ttf/.otf/.woff2 fonts via FontFace API, test pairings, optical sizing & copy CSS.', 'design-font-inspector', null, ['any'], [], { featured: true, tags: ['font', 'ttf', 'woff2', 'typography', 'pairing'] }),
 
   // ═══ FILES (12 primary + 5 cross-listed = 17) ═══════════════════════════════
   t('batch-image-processor', 'Batch Image Processor', 'files', 'Batch compress, convert, and resize images into a single ZIP.', 'image-batch', 'convert', ['image'], ['images']),
@@ -417,6 +437,8 @@ export const TOOLS = [
   t('folder-overview', 'Multi-File Overview', 'files', 'Inspect sizes and hashes of multiple selected files.', 'files-batch', null, ['any']),
   t('archive-browser', 'Archive Browser', 'files', 'Browse internal paths inside any .zip archive.', 'files-zip', null, ['zip']),
   t('hex-viewer', 'Hex Viewer', 'files', 'Inspect the first 256 bytes of any file in hex + ASCII dump.', 'files-inspector', null, ['any']),
+  t('dxf-viewer', 'DXF Viewer (2D CAD)', 'files', 'Inspect 2D CAD .dxf drawings with pan, zoom, layer toggles & PNG/SVG/PDF export.', 'files-dxf', null, ['dxf'], ['design'], { featured: true }),
+  t('dxf-to-pdf', 'DXF to PDF / SVG', 'files', 'Convert 2D CAD .dxf blueprints directly to crisp vector SVG or PDF locally.', 'files-dxf', 'pdf', ['dxf'], ['pdf']),
 
   // ═══ UTILITIES (79 primary + 12 cross-listed = 91) ══════════════════════════
   t('unix-timestamp', 'Unix Timestamp', 'utilities', 'Convert Unix epoch timestamps to ISO 8601 dates and back.', 'util-time', null, ['any'], ['developer']),
@@ -469,14 +491,15 @@ export const TOOLS = [
   t('proportion-calc', 'Proportion & Unit Converter', 'utilities', 'Convert proportional measurements across units.', 'util-units', 'Length', ['any']),
   t('mortgage-calculator', 'Mortgage Calculator', 'utilities', 'Calculate monthly mortgage EMI payments.', 'util-calc', null, ['any']),
   t('world-clock', 'World Clock', 'utilities', 'View live clocks across major global timezones.', 'util-time', null, ['any']),
-  t('qr-generator', 'QR Code Generator', 'utilities', 'Create Link, Text & Wi-Fi QR codes in PNG or SVG.', 'util-qr', null, ['url', 'text'], ['social'], { popular: 15, featured: true }),
-  t('wifi-qr-code', 'Wi-Fi QR Code', 'utilities', 'Generate scannable WPA/WPA2 Wi-Fi login QR codes.', 'util-qr', null, ['any']),
-  t('contact-qr-code', 'Contact QR Code (vCard)', 'utilities', 'Encode contact vCard text into downloadable QR codes.', 'util-qr', null, ['text']),
-  t('qr-code-scanner', 'QR & Barcode Studio', 'utilities', 'Generate QR codes and Code 39 barcodes.', 'util-qr', null, ['any']),
-  t('barcode-generator', 'Barcode Generator (Code 39)', 'utilities', 'Generate crisp Code 39 SVG barcodes locally.', 'util-qr', null, ['text']),
-  t('ean13-barcode', 'Retail Barcode Generator', 'utilities', 'Create scannable Code 39 SVG barcodes.', 'util-qr', null, ['text']),
-  t('upca-barcode', 'Numeric Barcode Generator', 'utilities', 'Create SVG barcodes from product IDs.', 'util-qr', null, ['text']),
-  t('code39-barcode', 'Code 39 SVG Barcode', 'utilities', 'Export vector Code 39 barcodes.', 'util-qr', null, ['text']),
+  t('qr-generator', 'QR Code Generator', 'utilities', 'Create Link, Text, UPI Pay, Wi-Fi & vCard QR codes in PNG or SVG.', 'util-qr', 'qr', ['url', 'text'], ['social'], { popular: 15, featured: true }),
+  t('upi-qr-generator', 'UPI Payment QR Generator', 'utilities', 'Generate instant UPI payment QR codes (upi://pay) with VPA, payee name, amount & note.', 'util-qr', 'upi', ['any'], ['business'], { featured: true, tags: ['upi', 'pay', 'inr', 'gpay', 'phonepe', 'paytm'] }),
+  t('wifi-qr-code', 'Wi-Fi QR Code', 'utilities', 'Generate scannable WPA/WPA2 Wi-Fi login QR codes.', 'util-qr', 'wifi', ['any']),
+  t('contact-qr-code', 'Contact QR Code (vCard)', 'utilities', 'Encode contact vCard details into scannable QR codes.', 'util-qr', 'vcard', ['text']),
+  t('qr-code-scanner', 'QR Code Scanner', 'utilities', 'Scan QR codes & barcodes from uploaded images or webcam locally.', 'util-qr', 'scanner', ['image', 'any']),
+  t('barcode-generator', 'Barcode Generator (Code 128 / EAN / UPC)', 'utilities', 'Generate vector Code 128, EAN-13, UPC-A & Code 39 barcodes in SVG/PNG.', 'util-qr', 'code128', ['text']),
+  t('ean13-barcode', 'EAN-13 Barcode Generator', 'utilities', 'Create retail EAN-13 barcodes with automatic check digit.', 'util-qr', 'ean13', ['text']),
+  t('upca-barcode', 'UPC-A Barcode Generator', 'utilities', 'Create 12-digit retail UPC-A barcodes in SVG/PNG.', 'util-qr', 'upca', ['text']),
+  t('code39-barcode', 'Code 39 SVG Barcode', 'utilities', 'Export vector Code 39 barcodes in SVG or PNG.', 'util-qr', 'code39', ['text']),
   t('week-number', 'Date & Timestamp Inspector', 'utilities', 'Convert timestamps and inspect ISO dates.', 'util-time', null, ['any']),
   t('iso8601-formatter', 'ISO 8601 Formatter', 'utilities', 'Format Unix epoch values into ISO 8601 strings.', 'util-time', null, ['any']),
   t('relative-time', 'Date Difference & Time', 'utilities', 'Measure days elapsed between dates.', 'util-time', null, ['any']),
@@ -523,6 +546,8 @@ export const TOOLS = [
   t('proforma-invoice', 'Proforma Invoice', 'business', 'Create proforma invoices with shipping and payment notes.', 'biz-invoice', 'Proforma', ['any']),
   t('credit-note', 'Credit Note Generator', 'business', 'Issue clean credit notes and receipts.', 'biz-invoice', 'Receipt', ['any']),
   t('freelance-rate-calc', 'Freelance Rate Calculator', 'business', 'Project annual freelance earnings from hourly rates.', 'biz-calc', null, ['any']),
+  t('resume-builder', 'ATS Resume / CV Builder', 'business', 'Draft clean ATS-friendly resumes with live A4 preview, local auto-save & direct vector PDF export.', 'biz-resume', null, ['any'], [], { featured: true, tags: ['resume', 'cv', 'ats', 'pdf', 'career'] }),
+  t('contract-generator', 'NDA & Freelance Contract Generator', 'business', 'Generate Mutual NDA, Freelance Service Agreement, or IP Assignment agreements and export vector PDF.', 'biz-contract', null, ['any'], [], { featured: true, tags: ['nda', 'contract', 'agreement', 'legal', 'pdf'] }),
 
   // ═══ SOCIAL (17 primary + 16 cross-listed = 33) ═════════════════════════════
   t('social-image-maker', 'Social Image Maker', 'social', 'Design Instagram, X, LinkedIn, YouTube & OG graphics locally.', 'social-maker', 'og', ['image'], ['images', 'design'], { popular: 11, featured: true }),
@@ -548,7 +573,7 @@ export const TOOLS = [
   t('passphrase-generator', 'Passphrase Generator', 'security', 'Generate memorable multi-word Diceware-style passphrases.', 'sec-password', 'passphrase', ['any']),
   t('random-string-gen', 'Random String Generator', 'security', 'Generate random cryptographic strings.', 'sec-password', 'password', ['any']),
   t('secret-key-gen', 'Secret Key Generator', 'security', 'Generate 256-bit random hex/alphanumeric API keys.', 'dev-ids', null, ['any']),
-  t('exif-viewer', 'EXIF / File Inspector', 'security', 'Inspect file headers, magic bytes & SHA-256 checksums.', 'files-inspector', null, ['image']),
+  t('exif-viewer', 'EXIF Metadata Inspector & Stripper', 'security', 'Inspect JPEG/PNG EXIF camera tags & GPS coordinates and download a clean metadata-free copy.', 'image-exif', null, ['image']),
   t('exif-remover', 'EXIF Remover', 'security', 'Strip EXIF camera and GPS metadata from photos locally.', 'sec-redact', null, ['image']),
   t('text-redactor', 'Text Redactor', 'security', 'Automatically mask emails, phone numbers, and IP addresses in text.', 'sec-redact', null, ['text'], ['text']),
   t('token-inspector', 'Token Inspector (JWT)', 'security', 'Decode and inspect JWT authentication token claims locally.', 'dev-jwt', null, ['jwt', 'text']),
@@ -605,38 +630,16 @@ export const TOOLS = [
   t('metronome', 'Metronome (30–260 BPM)', 'media', 'Keep steady musical tempo from 30 to 260 BPM.', 'media-tone', 'metronome', ['any']),
   t('rotate-flip-video', 'Rotate / Flip Video', 'media', 'Rotate videos 90°/180°/270° or flip horizontally.', 'media-video-editor', null, ['video']),
   t('change-video-speed', 'Change Video Speed', 'media', 'Adjust video playback speed from 0.5x to 3x.', 'media-video-editor', null, ['video']),
+  t('video-editor', 'Video Editor', 'media', 'Trim, resize, rotate, change speed, mute audio & export WebM locally.', 'media-video-editor', null, ['video'], [], { featured: true }),
   t('video-converter', 'Video Converter (WebM)', 'media', 'Re-encode and export videos to WebM locally.', 'media-video-editor', null, ['video']),
+  t('audio-visualizer-maker', 'Audio Visualizer Video Maker', 'media', 'Turn audio tracks into Bars, Wave, or Radial reactive music visualizer videos (16:9, 9:16, 1:1 WebM).', 'media-visualizer', null, ['audio'], [], { featured: true, tags: ['visualizer', 'audiogram', 'spectrum', 'video', 'podcast'] }),
+  t('subtitle-editor', 'SRT / VTT Subtitle Editor & Shifter', 'media', 'Edit caption cues inline, shift timestamps in milliseconds, and convert between .SRT and .VTT.', 'media-subtitles', null, ['text'], [], { tags: ['srt', 'vtt', 'subtitles', 'captions', 'shift'] }),
+  t('pip-recorder', 'Screen + Webcam PiP Recorder', 'media', 'Record your screen with a live rounded or circular webcam overlay directly to WebM in memory.', 'media-pip-recorder', null, ['any'], [], { tags: ['pip', 'screen', 'webcam', 'recorder', 'loom'] }),
 ];
 
-// Cross-category listings matching Jellykit's exact multi-category index
-const EXTRA_CATS = {
-  developer: [
-    'csv-studio', 'json-studio', 'csv-to-json', 'json-to-csv', 'json-viewer',
-    'json-diff', 'markdown-preview', 'text-cleaner', 'word-counter', 'character-counter',
-    'remove-duplicate-lines', 'sort-lines', 'find-replace', 'line-numbers', 'strip-html-tags',
-    'camelcase', 'pascalcase', 'snake-case', 'kebab-case', 'slug-generator',
-    'constant-case', 'dot-case', 'svg-viewer', 'svg-optimizer', 'svg-to-png',
-    'svg-inspector', 'contrast-checker', 'glassmorphism-gen', 'px-rem-converter',
-    'password-generator', 'totp-generator', 'markdown-to-html',
-  ],
-  text: ['pdf-to-text', 'pdf-word-counter', 'social-char-counter', 'caption-formatter'],
-  design: ['ai-bg-remover', 'photo-editor', 'image-effects', 'color-extractor', 'image-watermark', 'add-border-frame', 'rounded-corners'],
-  files: ['image-compress', 'pdf-metadata', 'image-metadata'],
-  utilities: [
-    'percentage-calc', 'percentage-change', 'ratio-calc', 'hourly-annual-salary',
-    'roi-calculator', 'cron-helper', 'tone-generator', 'profit-margin-calc',
-    'markup-calc', 'noise-generator', 'metronome',
-  ],
-  business: ['compound-interest', 'cagr-calculator', 'emi-calculator', 'discount-calculator', 'vat-gst-tax', 'percentage-calc', 'unit-price-comparison', 'simple-interest'],
-  social: ['image-converter', 'image-resizer', 'image-cropper', 'youtube-banner', 'caption-formatter', 'qr-generator', 'add-caption-image', 'add-text-image', 'gif-maker', 'color-extractor'],
-  security: ['base64-encoder', 'base64-decoder', 'jwt-signer', 'blur-redact', 'pixelate', 'uuid-generator', 'nanoid-generator', 'hex-encoder', 'hex-decoder'],
-};
-
-for (const [catId, ids] of Object.entries(EXTRA_CATS)) {
-  for (const id of ids) {
-    const found = TOOLS.find((tl) => tl.id === id);
-    if (found && !found.categories.includes(catId)) found.categories.push(catId);
-  }
+// Strict category lookup: never mix tools from other categories
+export function getToolsByCategory(catId) {
+  return TOOLS.filter((tl) => tl.category === catId);
 }
 
 export const TOOL_MAP = Object.fromEntries(TOOLS.map((tl) => [tl.id, tl]));
@@ -644,15 +647,15 @@ export const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]))
 
 export const FLAGSHIP_SHOWCASE = [
   { id: 'photo-editor', name: 'Photo Editor', desc: 'Crop, 18 filters, draw & export', cat: 'images' },
-  { id: 'pdf-editor', name: 'PDF Editor', desc: 'Blank or upload, draw, redact & sign', cat: 'pdf' },
-  { id: 'cloud-pdf-converter', name: 'Cloud PDF', desc: 'Word, PPT, Excel & HTML to PDF', cat: 'pdf' },
+  { id: 'pdf-editor', name: 'PDF Editor', desc: 'Thumbnails, draw, redact & sign', cat: 'pdf' },
+  { id: 'cloud-pdf-converter', name: 'Office & HTML PDF', desc: 'Word, PPT, Excel & HTML locally', cat: 'pdf' },
   { id: 'screenshot-studio', name: 'Screenshot Studio', desc: 'macOS, Windows, Phone & Laptop', cat: 'images' },
-  { id: 'csv-studio', name: 'CSV Studio', desc: 'Clean, sort, filter & chart CSVs', cat: 'data' },
-  { id: 'json-studio', name: 'JSON Studio', desc: 'Format, YAML, TS, CSV & flatten', cat: 'data' },
-  { id: 'invoice-generator', name: 'Invoice Pro', desc: '3-pane invoices & PDF print', cat: 'business', badge: 'Pro' },
+  { id: 'csv-studio', name: 'CSV Studio', desc: 'Clean, edit, chart & Markdown/JSON', cat: 'data' },
+  { id: 'json-studio', name: 'JSON Studio', desc: 'Format, YAML, XML, TS, diff & CSV', cat: 'data' },
+  { id: 'invoice-generator', name: 'Invoice Pro', desc: 'Direct vector PDF & 3-pane studio', cat: 'business', badge: 'Pro' },
   { id: 'video-editor', name: 'Video Editor', desc: 'Trim, speed, rotate, mute & WebM', cat: 'media' },
+  { id: 'dxf-viewer', name: 'CAD DXF Viewer', desc: 'Pan, zoom, layers & DXF to PDF', cat: 'files', badge: 'New' },
   { id: 'encrypt-file', name: 'AES-256 Vault', desc: 'Encrypt text & .enc files locally', cat: 'security' },
-  { id: 'audio-trimmer', name: 'Audio Studio', desc: 'Waveform, trim, gain & WAV export', cat: 'media' },
 ];
 
 export const QUICK_ACTIONS = [
@@ -689,19 +692,19 @@ export const TOP_20_TOOLS = [...TOOLS]
   .sort((a, b) => a.popular - b.popular);
 
 export const COMPARISON_ROWS = [
-  ['Runs locally in browser', 'Yes (except AI/Office APIs)', 'No (uploads)', 'No (uploads)', 'No (uploads)', 'No (uploads)'],
+  ['Runs 100% locally in browser memory', 'Yes (Zero uploads)', 'No (uploads)', 'No (uploads)', 'No (uploads)', 'No (uploads)'],
   ['Sign-up required', 'No', 'For pro features', 'Yes after limit', 'No', 'Yes after limit'],
   ['Daily file limit', 'Unlimited', 'Limited', '2 / day free', '20 / batch', '25 / day'],
   ['Watermarks', 'Never', 'On some tools', 'No', 'No', 'No'],
-  ['All-in-one (Image + PDF + Data + Dev + Media)', 'Yes (551 tools)', 'PDF only', 'PDF only', 'Images only', 'Conversions only'],
+  ['All-in-one (Image + PDF + Data + Dev + Media)', `Yes (${TOOLS.length} tools)`, 'PDF only', 'PDF only', 'Images only', 'Conversions only'],
 ];
 
 export const FAQ_ITEMS = [
-  ['Do my files get uploaded to a server?', 'All client-side tools (Photo Editor, PDF Editor, Merge/Split, CSV/JSON Studio, Crypto, Media) process files strictly in your browser memory. Only CutOutAI’s AI Background Remover, Cloud Office PDF Converter, and HTTP Client make network calls when you trigger them.'],
+  ['Do my files get uploaded to a server?', 'Never. Every single tool — Background Remover, Photo Editor, PDF Editor/Crop/Redact/Bates, Office/HTML Converter, CSV/JSON Studio, Exam KB Compressor, UPI QR, Crypto, and Media — runs 100% locally in your browser memory with zero network uploads.'],
   ['Is there any sign-up, account, or watermark?', 'No. Every tool works immediately with no account, no daily cap, and zero watermarks.'],
-  ['Where are my favorites, recent tools, and invoices saved?', 'Everything is persisted locally inside your browser storage (localStorage). You can inspect or erase all local data anytime in Settings or the Privacy Center.'],
+  ['Where are my favorites, recent tools, and invoices saved?', 'Everything is persisted locally inside your browser storage (localStorage). You can inspect every stored key or erase all local data anytime in Settings or the Privacy Center.'],
   ['How does Universal Drop work?', 'Drop any image, PDF, CSV, JSON, ZIP, SVG, audio, or video file — or press Paste ⌘V — and CutOutAI detects its type and offers direct shortcuts into matching tools with your file preloaded.'],
-  ['Why keep both AI Background Remover and Remove Solid Background?', 'Use the AI Background Remover for complex portraits and scenes with portrait bokeh blur, and use Remove Solid / White Background for instant 100% offline chroma/white keying on logos, signatures, and green screens.'],
+  ['How does the Exact Target KB Exam Photo Compressor work?', 'Pick 20 KB, 50 KB, 100 KB, or any custom KB size inside Image Compressor or Exam Photo KB Compressor. The browser runs a fast binary search on quality and scales down dimensions only if needed so your file always fits under the portal limit.'],
 ];
 
 export const BLOG_ARTICLES = [

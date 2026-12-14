@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import QRCode from 'qrcode';
 import { Copy, RefreshCw, Lock, Unlock, Download, Upload } from 'lucide-react';
 import { copyText, downloadBlob } from '../utils/storage';
 
@@ -184,11 +185,15 @@ function base32ToBytes(str) {
   return new Uint8Array(out);
 }
 
-export function SecKeysTool() {
+export function SecKeysTool({ onStatus }) {
   const [secret, setSecret] = useState('JBSWY3DPEHPK3PXP');
+  const [account, setAccount] = useState('user@cutoutai.app');
   const [totp, setTotp] = useState('------');
   const [rem, setRem] = useState(30);
-  const [pem, setPem] = useState('');
+  const [totpQr, setTotpQr] = useState('');
+  const [algo, setAlgo] = useState('rsa');
+  const [pubPem, setPubPem] = useState('');
+  const [privPem, setPrivPem] = useState('');
 
   useEffect(() => {
     const update = async () => {
@@ -213,39 +218,105 @@ export function SecKeysTool() {
     return () => clearInterval(iv);
   }, [secret]);
 
-  const genRsa = async () => {
-    const kp = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
+  useEffect(() => {
+    const uri = `otpauth://totp/CutOutAI:${encodeURIComponent(account)}?secret=${encodeURIComponent(secret.replace(/\s+/g, ''))}&issuer=CutOutAI`;
+    QRCode.toDataURL(uri, { width: 150, margin: 1 }).then(setTotpQr).catch(() => setTotpQr(''));
+  }, [secret, account]);
+
+  const toPem = (buf, label) => {
+    const b64 = btoa(String.fromCharCode(...new Uint8Array(buf))).match(/.{1,64}/g).join('\n');
+    return `-----BEGIN ${label}-----\n${b64}\n-----END ${label}-----`;
+  };
+
+  const genKeys = async () => {
+    const params = algo === 'ecdsa'
+      ? { name: 'ECDSA', namedCurve: 'P-256' }
+      : { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
+    const usages = algo === 'ecdsa' ? ['sign', 'verify'] : ['encrypt', 'decrypt'];
+    const kp = await crypto.subtle.generateKey(params, true, usages);
     const pub = await crypto.subtle.exportKey('spki', kp.publicKey);
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(pub))).match(/.{1,64}/g).join('\n');
-    setPem(`-----BEGIN PUBLIC KEY-----\n${b64}\n-----END PUBLIC KEY-----`);
+    const priv = await crypto.subtle.exportKey('pkcs8', kp.privateKey);
+    setPubPem(toPem(pub, 'PUBLIC KEY'));
+    setPrivPem(toPem(priv, 'PRIVATE KEY'));
+    onStatus?.(`Generated ${algo === 'ecdsa' ? 'ECDSA P-256' : 'RSA-2048'} key pair locally`);
   };
 
   return (
     <div className="jk-panel-stack">
-      <h3>2FA TOTP Code Generator</h3>
+      <h3>2FA TOTP Authenticator &amp; QR Setup</h3>
       <div className="jk-row-actions">
-        <input className="jk-input jk-mono" style={{ maxWidth: 280 }} value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="Base32 Secret" />
-        <div style={{ fontSize: 28, fontWeight: 700, fontFamily: 'monospace', letterSpacing: 4 }}>{totp}</div>
-        <span className="jk-muted">{rem}s</span>
+        <input className="jk-input jk-mono" style={{ maxWidth: 240 }} value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="Base32 Secret" />
+        <input className="jk-input" style={{ maxWidth: 220 }} value={account} onChange={(e) => setAccount(e.target.value)} placeholder="Account label" />
+        <div className="jk-tabular" style={{ fontSize: 28, fontWeight: 700, fontFamily: 'var(--font-mono)', letterSpacing: 4 }}>{totp}</div>
+        <span className="jk-muted jk-tabular">{rem}s</span>
         <button className="jk-btn-secondary" onClick={() => copyText(totp)}><Copy size={14} /></button>
       </div>
+      {totpQr && (
+        <div className="jk-row-actions">
+          <img src={totpQr} alt="TOTP QR" style={{ width: 120, height: 120, borderRadius: 8, border: '1px solid var(--edge)' }} />
+          <span className="jk-muted">Scan with Google Authenticator, 1Password, or Authy to test this secret.</span>
+        </div>
+      )}
       <hr className="jk-divider" />
-      <h3>RSA-2048 Key Pair Generator</h3>
-      <button className="jk-btn-primary" style={{ width: 'fit-content' }} onClick={genRsa}>Generate Public Key (PEM)</button>
-      {pem && <textarea className="jk-textarea jk-mono" rows={7} readOnly value={pem} />}
+      <h3>Asymmetric Key Pair Generator (PEM)</h3>
+      <div className="jk-row-actions">
+        <button className={`jk-chip-btn ${algo === 'rsa' ? 'is-active' : ''}`} onClick={() => setAlgo('rsa')}>RSA-2048</button>
+        <button className={`jk-chip-btn ${algo === 'ecdsa' ? 'is-active' : ''}`} onClick={() => setAlgo('ecdsa')}>ECDSA P-256</button>
+        <button className="jk-btn-primary" onClick={genKeys}>Generate Key Pair</button>
+      </div>
+      {(pubPem || privPem) && (
+        <div className="jk-split-2">
+          <div className="jk-panel-stack">
+            <div className="jk-section-head">
+              <label className="jk-mini-label">Public Key (SPKI PEM)</label>
+              <button className="jk-btn-secondary" onClick={() => copyText(pubPem)}><Copy size={13} /> Copy</button>
+            </div>
+            <textarea className="jk-textarea jk-mono" rows={8} readOnly value={pubPem} />
+          </div>
+          <div className="jk-panel-stack">
+            <div className="jk-section-head">
+              <label className="jk-mini-label">Private Key (PKCS#8 PEM)</label>
+              <button className="jk-btn-secondary" onClick={() => copyText(privPem)}><Copy size={13} /> Copy</button>
+            </div>
+            <textarea className="jk-textarea jk-mono" rows={8} readOnly value={privPem} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 // ─── 4. Text Redactor & EXIF Stripper ─────────────────────────────────────────
-export function SecRedactTool() {
-  const [text, setText] = useState('User john@example.com called +1-555-019-2834 from 192.168.1.42.');
+const PII_RULES = [
+  { id: 'email', label: 'Emails', tag: '[EMAIL]', re: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
+  { id: 'ip', label: 'IPv4', tag: '[IP]', re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g },
+  { id: 'ssn', label: 'SSN', tag: '[SSN]', re: /\b\d{3}-\d{2}-\d{4}\b/g },
+  { id: 'card', label: 'Credit Cards', tag: '[CARD]', re: /\b(?:\d[ -]*?){13,16}\b/g },
+  { id: 'phone', label: 'Phones', tag: '[PHONE]', re: /\+?\d[\d\s()-]{6,}\d/g },
+  { id: 'secret', label: 'API Keys / JWT', tag: '[SECRET]', re: /\b(?:sk-[a-zA-Z0-9]{16,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})\b/g },
+];
+
+export function SecRedactTool({ initialText, onStatus }) {
+  const [text, setText] = useState(
+    initialText || 'User john@example.com called +1-555-019-2834 from 192.168.1.42 with SSN 123-45-6789 and key sk-live9876543210abcdef.'
+  );
+  const [enabled, setEnabled] = useState({ email: true, ip: true, ssn: true, card: true, phone: true, secret: true });
+  const [uniformMask, setUniformMask] = useState(false);
   const inputRef = useRef(null);
 
-  const redacted = text
-    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[EMAIL]')
-    .replace(/\b(?:\d{1,3}\.){3}\\d{1,3}\b/g, '[IP]')
-    .replace(/\+?\d[\d\s()-]{6,}\d/g, '[PHONE]');
+  const { redacted, counts, totalRedacted } = useMemo(() => {
+    let out = text;
+    const c = {};
+    let total = 0;
+    for (const rule of PII_RULES) {
+      if (!enabled[rule.id]) { c[rule.id] = 0; continue; }
+      const matches = out.match(rule.re) || [];
+      c[rule.id] = matches.length;
+      total += matches.length;
+      out = out.replace(rule.re, uniformMask ? '[REDACTED]' : rule.tag);
+    }
+    return { redacted: out, counts: c, totalRedacted: total };
+  }, [text, enabled, uniformMask]);
 
   const stripExif = (file) => {
     if (!file) return;
@@ -254,14 +325,39 @@ export function SecRedactTool() {
       const c = document.createElement('canvas');
       c.width = img.width; c.height = img.height;
       c.getContext('2d').drawImage(img, 0, 0);
-      c.toBlob((b) => b && downloadBlob(b, `clean-${file.name}`), 'image/jpeg', 0.94);
+      c.toBlob((b) => {
+        if (b) {
+          downloadBlob(b, `clean-${file.name}`);
+          onStatus?.(`Stripped EXIF/GPS metadata from ${file.name}`);
+        }
+      }, 'image/jpeg', 0.94);
     };
     img.src = URL.createObjectURL(file);
   };
 
   return (
     <div className="jk-panel-stack">
-      <h3>PII Text Redactor</h3>
+      <div className="jk-section-head">
+        <h3>PII Text Redactor</h3>
+        <span className="jk-meta-tag">{totalRedacted} items redacted</span>
+      </div>
+      <div className="jk-chip-grid">
+        {PII_RULES.map((r) => (
+          <button
+            key={r.id}
+            className={`jk-chip-btn ${enabled[r.id] ? 'is-active' : ''}`}
+            onClick={() => setEnabled((prev) => ({ ...prev, [r.id]: !prev[r.id] }))}
+          >
+            {r.label} ({counts[r.id] || 0})
+          </button>
+        ))}
+        <label className="jk-inline-label">
+          <input type="checkbox" checked={uniformMask} onChange={(e) => setUniformMask(e.target.checked)} /> Uniform [REDACTED]
+        </label>
+        <button className="jk-btn-secondary" onClick={() => { copyText(redacted); onStatus?.('Copied redacted text'); }}>
+          <Copy size={14} /> Copy Clean Text
+        </button>
+      </div>
       <div className="jk-split-2">
         <textarea className="jk-textarea" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
         <textarea className="jk-textarea" rows={6} readOnly value={redacted} />
@@ -269,7 +365,7 @@ export function SecRedactTool() {
       <hr className="jk-divider" />
       <h3>Image EXIF / GPS Metadata Stripper</h3>
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={(e) => stripExif(e.target.files[0])} />
-      <button className="jk-btn-primary" style={{ width: 'fit-content' }} onClick={() => inputRef.current?.click()}><Upload size={14} /> Upload Image & Download Clean Copy</button>
+      <button className="jk-btn-primary" style={{ width: 'fit-content' }} onClick={() => inputRef.current?.click()}><Upload size={14} /> Upload Image &amp; Download Clean Copy</button>
     </div>
   );
 }

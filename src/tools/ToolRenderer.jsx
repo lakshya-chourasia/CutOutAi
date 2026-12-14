@@ -28,6 +28,12 @@ import {
   PdfLayoutTool,
   PdfInspectorTool,
   TextToPdfTool,
+  PdfCompressTool,
+  PdfCompareTool,
+  PdfCropTool,
+  PdfGrayscaleTool,
+  PdfBatesTool,
+  PdfRedactTool,
 } from './PdfTools';
 import { CsvStudioTool, JsonStudioTool, StatsCalcTool, MockDataTool } from './DataTools';
 import {
@@ -59,8 +65,9 @@ import {
   DesignCssTool,
   DesignA11yTool,
   DesignSvgTool,
+  DesignSignatureTool,
 } from './DesignTools';
-import { FilesInspectorTool, FilesZipTool, FilesBatchTool } from './FilesTools';
+import { FilesInspectorTool, FilesZipTool, FilesBatchTool, FilesDxfTool } from './FilesTools';
 import {
   UtilUnitsTool,
   UtilQrTool,
@@ -79,14 +86,44 @@ import {
   MediaVideoGifTool,
   MediaCaptureTool,
 } from './MediaTools';
+import {
+  PassportSheetTool,
+  ImageUpscalerTool,
+  ExifInspectorTool,
+  FontInspectorTool,
+  MeshGradientTool,
+  ColorBlindImageSimTool,
+} from './ProVisualTools';
+import {
+  PdfFormFillerTool,
+  PdfLongImageTool,
+  PdfSplitSizeTool,
+  PdfBookmarksTool,
+  CsvPivotTool,
+  XlsxViewerTool,
+  JsonPathTool,
+} from './ProDocDataTools';
+import {
+  OpenApiViewerTool,
+  GraphQlFormatterTool,
+  EnvDiffTool,
+  CssLayoutPlaygroundTool,
+  JwtSignerTool,
+  AudioVisualizerMakerTool,
+  SubtitleEditorTool,
+  PipRecorderTool,
+  ResumeBuilderTool,
+  ContractGeneratorTool,
+} from './ProDevMediaBizTools';
 
-export default function ToolRenderer({ tool, initialFile, initialText, onFileRecord, onStatus }) {
+export default function ToolRenderer({ tool, initialFile, initialText, onFileRecord, onStatus, onSendToTool }) {
   const props = {
     initialFile,
     initialText,
     preset: tool.preset,
     onFileRecord,
     onStatus,
+    onSendToTool,
   };
 
   switch (tool.engine) {
@@ -107,6 +144,9 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     case 'image-palette': return <ImagePaletteTool {...props} />;
     case 'image-favicon': return <ImageFaviconTool {...props} />;
     case 'image-base64': return <ImageBase64Tool {...props} />;
+    case 'image-passport-sheet': return <PassportSheetTool {...props} />;
+    case 'image-upscaler': return <ImageUpscalerTool {...props} />;
+    case 'image-exif': return <ExifInspectorTool {...props} />;
 
     case 'pdf-editor': return <PdfEditorPro {...props} />;
     case 'pdf-merge': return <PdfMergeTool {...props} />;
@@ -119,11 +159,24 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     case 'pdf-layout': return <PdfLayoutTool {...props} />;
     case 'pdf-inspector': return <PdfInspectorTool {...props} />;
     case 'text-to-pdf': return <TextToPdfTool {...props} />;
+    case 'pdf-compress': return <PdfCompressTool {...props} />;
+    case 'pdf-compare': return <PdfCompareTool {...props} />;
+    case 'pdf-crop': return <PdfCropTool {...props} />;
+    case 'pdf-grayscale': return <PdfGrayscaleTool {...props} />;
+    case 'pdf-bates': return <PdfBatesTool {...props} />;
+    case 'pdf-redact': return <PdfRedactTool {...props} />;
+    case 'pdf-form-filler': return <PdfFormFillerTool {...props} />;
+    case 'pdf-long-image': return <PdfLongImageTool {...props} />;
+    case 'pdf-split-size': return <PdfSplitSizeTool {...props} />;
+    case 'pdf-bookmarks': return <PdfBookmarksTool {...props} />;
 
     case 'csv-studio': return <CsvStudioTool {...props} />;
     case 'json-studio': return <JsonStudioTool {...props} />;
     case 'stats-calc': return <StatsCalcTool {...props} />;
     case 'mock-data': return <MockDataTool {...props} />;
+    case 'data-pivot': return <CsvPivotTool {...props} />;
+    case 'data-xlsx': return <XlsxViewerTool {...props} />;
+    case 'data-jsonpath': return <JsonPathTool {...props} />;
 
     case 'dev-regex': return <DevRegexTool {...props} />;
     case 'dev-diff': return <DevDiffTool {...props} />;
@@ -138,6 +191,11 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     case 'dev-playground': return <DevPlaygroundTool {...props} />;
     case 'dev-http': return <DevHttpTool {...props} />;
     case 'dev-code-img': return <DevCodeImgTool {...props} />;
+    case 'dev-openapi': return <OpenApiViewerTool {...props} />;
+    case 'dev-graphql': return <GraphQlFormatterTool {...props} />;
+    case 'dev-env-diff': return <EnvDiffTool {...props} />;
+    case 'dev-css-layout': return <CssLayoutPlaygroundTool {...props} />;
+    case 'dev-jwt-signer': return <JwtSignerTool {...props} />;
 
     case 'text-markdown': return <TextMarkdownTool {...props} />;
     case 'text-analyzer': return <TextAnalyzerTool {...props} />;
@@ -151,10 +209,15 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     case 'design-css': return <DesignCssTool {...props} />;
     case 'design-a11y': return <DesignA11yTool {...props} />;
     case 'design-svg': return <DesignSvgTool {...props} />;
+    case 'design-signature': return <DesignSignatureTool {...props} />;
+    case 'design-font-inspector': return <FontInspectorTool {...props} />;
+    case 'design-mesh-gradient': return <MeshGradientTool {...props} />;
+    case 'design-colorblind-sim': return <ColorBlindImageSimTool {...props} />;
 
     case 'files-inspector': return <FilesInspectorTool {...props} />;
     case 'files-zip': return <FilesZipTool {...props} />;
     case 'files-batch': return <FilesBatchTool {...props} />;
+    case 'files-dxf': return <FilesDxfTool {...props} />;
 
     case 'util-units': return <UtilUnitsTool {...props} />;
     case 'util-qr': return <UtilQrTool {...props} />;
@@ -164,6 +227,8 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
 
     case 'biz-invoice': return <BizInvoiceTool {...props} />;
     case 'biz-calc': return <BizCalcTool {...props} />;
+    case 'biz-resume': return <ResumeBuilderTool {...props} />;
+    case 'biz-contract': return <ContractGeneratorTool {...props} />;
 
     case 'social-maker': return <SocialMakerTool {...props} />;
     case 'social-text': return <SocialTextTool {...props} />;
@@ -179,6 +244,9 @@ export default function ToolRenderer({ tool, initialFile, initialText, onFileRec
     case 'media-video-editor': return <MediaVideoEditorTool {...props} />;
     case 'media-video-gif': return <MediaVideoGifTool {...props} />;
     case 'media-capture': return <MediaCaptureTool {...props} />;
+    case 'media-visualizer': return <AudioVisualizerMakerTool {...props} />;
+    case 'media-subtitles': return <SubtitleEditorTool {...props} />;
+    case 'media-pip-recorder': return <PipRecorderTool {...props} />;
 
     default: return <div className="jk-alert-error">Tool engine "{tool.engine}" not found.</div>;
   }

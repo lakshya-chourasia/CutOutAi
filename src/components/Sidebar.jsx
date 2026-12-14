@@ -11,6 +11,9 @@ import {
   PanelLeftOpen,
   Info,
   Wand2,
+  Mail,
+  Shield,
+  Settings,
   X,
 } from 'lucide-react';
 import { CATEGORIES, TOOLS, t } from '../data/toolsCatalog';
@@ -41,7 +44,7 @@ export default function Sidebar({
   };
 
   const getCategoryTools = (catId) =>
-    TOOLS.filter((tool) => tool.category === catId || tool.categories?.includes(catId));
+    TOOLS.filter((tool) => tool.category === catId);
 
   return (
     <>
@@ -59,21 +62,23 @@ export default function Sidebar({
             title="CutOutAI Home"
           >
             <span className="jk-mosaic-logo" aria-hidden="true">
-              <i style={{ background: '#a9b5ef' }} />
-              <i style={{ background: '#f3b1a8' }} />
-              <i style={{ background: '#f6dc84' }} />
-              <i style={{ background: '#aee3c6' }} />
+              <i style={{ background: '#9eb0f0' }} />
+              <i style={{ background: '#e8a298' }} />
+              <i style={{ background: '#ecd179' }} />
+              <i style={{ background: '#9fd8b9' }} />
             </span>
             {!collapsed && <span className="jk-brand-text">CUTOUT AI</span>}
           </button>
           <div className="jk-sidebar-top-actions">
-            <button
-              className="jk-icon-btn desktop-only"
-              onClick={() => setCollapsed(!collapsed)}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            >
-              {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-            </button>
+            {!collapsed && (
+              <button
+                className="jk-icon-btn desktop-only"
+                onClick={() => setCollapsed(true)}
+                title="Collapse sidebar (⌘B)"
+              >
+                <PanelLeftClose size={16} />
+              </button>
+            )}
             <button
               className="jk-icon-btn mobile-only"
               onClick={() => setMobileOpen(false)}
@@ -85,8 +90,17 @@ export default function Sidebar({
         </div>
 
         <div className="jk-sidebar-search-wrap">
-          <button className="jk-search-trigger" onClick={onOpenSearch}>
-            <Search size={14} />
+          {collapsed && (
+            <button
+              className="jk-rail-toggle-btn desktop-only"
+              onClick={() => setCollapsed(false)}
+              title="Expand sidebar (⌘B)"
+            >
+              <PanelLeftOpen size={16} />
+            </button>
+          )}
+          <button className="jk-search-trigger" onClick={onOpenSearch} title="Search everything (⌘K)">
+            <Search size={15} />
             {!collapsed && (
               <>
                 <span className="jk-search-label">Search everything</span>
@@ -98,67 +112,59 @@ export default function Sidebar({
         </div>
 
         <div className="jk-sidebar-scroll">
-          <nav className="jk-nav-group">
-            <button
-              className={`jk-nav-item ${route.page === 'home' ? 'is-active' : ''}`}
-              onClick={() => go({ page: 'home' })}
-              title={t(lang, 'home')}
-            >
-              <Home size={16} />
-              {!collapsed && <span>{t(lang, 'home')}</span>}
-            </button>
-            <button
-              className={`jk-nav-item ${route.page === 'all-tools' ? 'is-active' : ''}`}
-              onClick={() => go({ page: 'all-tools' })}
-              title={t(lang, 'allTools')}
-            >
-              <LayoutGrid size={16} />
-              {!collapsed && (
-                <>
+          {!collapsed && (
+            <>
+              <nav className="jk-nav-group">
+                <button
+                  className={`jk-nav-item ${route.page === 'home' ? 'is-active' : ''}`}
+                  onClick={() => go({ page: 'home' })}
+                  title={t(lang, 'home')}
+                >
+                  <Home size={16} />
+                  <span>{t(lang, 'home')}</span>
+                </button>
+                <button
+                  className={`jk-nav-item ${route.page === 'all-tools' ? 'is-active' : ''}`}
+                  onClick={() => go({ page: 'all-tools' })}
+                  title={t(lang, 'allTools')}
+                >
+                  <LayoutGrid size={16} />
                   <span>{t(lang, 'allTools')}</span>
                   <span className="jk-count-pill">{TOOLS.length}</span>
-                </>
-              )}
-            </button>
-            <button
-              className={`jk-nav-item ${route.page === 'about' ? 'is-active' : ''}`}
-              onClick={() => go({ page: 'about' })}
-              title={t(lang, 'about')}
-            >
-              <Info size={16} />
-              {!collapsed && <span>{t(lang, 'about')}</span>}
-            </button>
-            <button
-              className={`jk-nav-item ${route.page === 'recent' ? 'is-active' : ''}`}
-              onClick={() => go({ page: 'recent' })}
-              title={t(lang, 'recent')}
-            >
-              <Clock size={16} />
-              {!collapsed && (
-                <>
+                </button>
+                <button
+                  className={`jk-nav-item ${route.page === 'about' ? 'is-active' : ''}`}
+                  onClick={() => go({ page: 'about' })}
+                  title={t(lang, 'about')}
+                >
+                  <Info size={16} />
+                  <span>{t(lang, 'about')}</span>
+                </button>
+                <button
+                  className={`jk-nav-item ${route.page === 'recent' ? 'is-active' : ''}`}
+                  onClick={() => go({ page: 'recent' })}
+                  title={t(lang, 'recent')}
+                >
+                  <Clock size={16} />
                   <span>{t(lang, 'recent')}</span>
                   {recentCount > 0 && <span className="jk-count-pill">{recentCount}</span>}
-                </>
-              )}
-            </button>
-            <button
-              className={`jk-nav-item ${route.page === 'favorites' ? 'is-active' : ''}`}
-              onClick={() => go({ page: 'favorites' })}
-              title={t(lang, 'favorites')}
-            >
-              <Star size={16} />
-              {!collapsed && (
-                <>
+                </button>
+                <button
+                  className={`jk-nav-item ${route.page === 'favorites' ? 'is-active' : ''}`}
+                  onClick={() => go({ page: 'favorites' })}
+                  title={t(lang, 'favorites')}
+                >
+                  <Star size={16} />
                   <span>{t(lang, 'favorites')}</span>
                   {favoritesCount > 0 && <span className="jk-count-pill">{favoritesCount}</span>}
-                </>
-              )}
-            </button>
-          </nav>
+                </button>
+              </nav>
 
-          {!collapsed && <div className="jk-nav-section-label">Tools</div>}
+              <div className="jk-nav-section-label">Tools</div>
+            </>
+          )}
 
-          <nav className="jk-nav-group">
+          <nav className="jk-nav-group jk-cat-nav-group">
             {CATEGORIES.map((cat) => {
               const catTools = getCategoryTools(cat.id);
               const isActive =
@@ -173,11 +179,11 @@ export default function Sidebar({
                     onClick={() => go({ page: 'category', categoryId: cat.id })}
                     role="button"
                     tabIndex={0}
-                    title={cat.name}
+                    title={`${cat.name} (${catTools.length} tools)`}
                     onKeyDown={(e) => e.key === 'Enter' && go({ page: 'category', categoryId: cat.id })}
                   >
                     <span className="jk-cat-tile">
-                      <CategoryIcon categoryId={cat.id} size={13} />
+                      <CategoryIcon categoryId={cat.id} size={collapsed ? 16 : 13} />
                     </span>
                     {!collapsed && (
                       <>
@@ -222,12 +228,36 @@ export default function Sidebar({
           <button
             className="jk-yellow-cta"
             onClick={() => go({ page: 'tool', toolId: 'ai-bg-remover', categoryId: 'images' })}
-            title="AI Background Remover"
+            title="Background Remover Studio"
           >
-            <Wand2 size={14} />
-            {!collapsed && <span>AI Bg Remover</span>}
+            <Wand2 size={16} />
+            {!collapsed && <span>Bg Remover Studio</span>}
           </button>
-          {!collapsed && (
+          {collapsed ? (
+            <div className="jk-rail-footer-icons">
+              <button
+                className={`jk-icon-btn ${route.page === 'contact' ? 'is-active' : ''}`}
+                onClick={() => go({ page: 'contact' })}
+                title={t(lang, 'contact')}
+              >
+                <Mail size={16} />
+              </button>
+              <button
+                className={`jk-icon-btn ${route.page === 'privacy' ? 'is-active' : ''}`}
+                onClick={() => go({ page: 'privacy' })}
+                title={t(lang, 'privacy')}
+              >
+                <Shield size={16} />
+              </button>
+              <button
+                className={`jk-icon-btn ${route.page === 'settings' ? 'is-active' : ''}`}
+                onClick={() => go({ page: 'settings' })}
+                title={t(lang, 'settings')}
+              >
+                <Settings size={16} />
+              </button>
+            </div>
+          ) : (
             <div className="jk-footer-links-mini">
               <button onClick={() => go({ page: 'blog' })}>{t(lang, 'blog')}</button>
               <button onClick={() => go({ page: 'contact' })}>{t(lang, 'contact')}</button>

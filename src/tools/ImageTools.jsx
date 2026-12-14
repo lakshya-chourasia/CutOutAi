@@ -522,8 +522,78 @@ export function ScreenshotStudioTool({ initialFile, preset, onFileRecord, onStat
   );
 }
 
-// ─── 3. Batch Image Compressor, Converter & Resizer ───────────────────────────
-async function processBatchFilesAsync(targetFiles, format, quality, maxDim) {
+// ─── 3. Batch Image Compressor, Converter, Resizer & Exact Target KB Solver ───
+async function encodeCanvasToBlob(canvas, format, quality) {
+  return new Promise((res) => canvas.toBlob(res, format, quality));
+}
+
+async function compressToTargetKb(img, initialW, initialH, preferredFormat, targetKb) {
+  const targetBytes = Math.max(4, targetKb) * 1024;
+  // Lossy encoding is required to reliably hit tight KB targets
+  const effectiveFormat = preferredFormat === 'image/png' ? 'image/jpeg' : preferredFormat;
+  let w = initialW;
+  let h = initialH;
+  let bestBlob = null;
+  let bestW = w;
+  let bestH = h;
+  let bestQuality = 0.85;
+
+  for (let pass = 0; pass < 7; pass++) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (effectiveFormat === 'image/jpeg') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+
+    // Check highest quality first
+    const hiBlob = await encodeCanvasToBlob(c, effectiveFormat, 0.94);
+    if (hiBlob && hiBlob.size <= targetBytes) {
+      return { blob: hiBlob, w, h, format: effectiveFormat, quality: 94 };
+    }
+
+    // Binary search quality between 0.08 and 0.94
+    let lo = 0.08;
+    let hi = 0.94;
+    let passBest = null;
+    let passQ = lo;
+    for (let iter = 0; iter < 7; iter++) {
+      const mid = (lo + hi) / 2;
+      const b = await encodeCanvasToBlob(c, effectiveFormat, mid);
+      if (!b) break;
+      if (b.size <= targetBytes) {
+        passBest = b;
+        passQ = mid;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+
+    if (passBest) {
+      return { blob: passBest, w, h, format: effectiveFormat, quality: Math.round(passQ * 100) };
+    }
+
+    // Even at minimum quality, still larger than targetBytes -> record lowest and scale down 0.82x
+    const minBlob = await encodeCanvasToBlob(c, effectiveFormat, 0.08);
+    if (minBlob && (!bestBlob || minBlob.size < bestBlob.size)) {
+      bestBlob = minBlob;
+      bestW = w;
+      bestH = h;
+      bestQuality = 0.08;
+    }
+    if (Math.max(w, h) <= 140) break;
+    w = Math.max(80, Math.round(w * 0.82));
+    h = Math.max(80, Math.round(h * 0.82));
+  }
+
+  return { blob: bestBlob, w: bestW, h: bestH, format: effectiveFormat, quality: Math.round(bestQuality * 100) };
+}
+
+async function processBatchFilesAsync(targetFiles, format, quality, maxDim, targetKb = 0) {
   const out = [];
   for (const file of targetFiles) {
     const url = URL.createObjectURL(file);
@@ -535,14 +605,44 @@ async function processBatchFilesAsync(targetFiles, format, quality, maxDim) {
       w = Math.round(w * s);
       h = Math.round(h * s);
     }
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    c.getContext('2d').drawImage(img, 0, 0, w, h);
-    const blob = await new Promise((res) => c.toBlob(res, format, quality / 100));
-    const ext = format === 'image/png' ? 'png' : format === 'image/webp' ? 'webp' : 'jpg';
+
+    let blob;
+    let finalFmt = format;
+    let solvedQuality = quality;
+    if (targetKb > 0) {
+      const solved = await compressToTargetKb(img, w, h, format, targetKb);
+      blob = solved.blob;
+      w = solved.w;
+      h = solved.h;
+      finalFmt = solved.format;
+      solvedQuality = solved.quality;
+    } else {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      if (format === 'image/jpeg') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      blob = await encodeCanvasToBlob(c, format, quality / 100);
+    }
+
+    const ext = finalFmt === 'image/png' ? 'png' : finalFmt === 'image/webp' ? 'webp' : 'jpg';
     const base = file.name.replace(/\.[^.]+$/, '');
-    out.push({ name: `${base}.${ext}`, origSize: file.size, newSize: blob.size, blob, w, h, origW: img.width, origH: img.height, url: URL.createObjectURL(blob) });
+    out.push({
+      name: `${base}${targetKb > 0 ? `-${targetKb}kb` : ''}.${ext}`,
+      origSize: file.size,
+      newSize: blob.size,
+      blob,
+      w,
+      h,
+      origW: img.width,
+      origH: img.height,
+      solvedQuality,
+      url: URL.createObjectURL(blob),
+    });
     URL.revokeObjectURL(url);
   }
   return out;
@@ -552,10 +652,15 @@ export function ImageBatchTool({ initialFile, preset, onFileRecord, onStatus }) 
   const hasInitImg = Boolean(initialFile?.type?.startsWith('image/'));
   const [files, setFiles] = useState(() => (hasInitImg ? [initialFile] : []));
   const [format, setFormat] = useState(
-    preset === 'png' ? 'image/png' : preset === 'jpeg' || preset === 'compress' ? 'image/jpeg' : 'image/webp'
+    preset === 'png'
+      ? 'image/png'
+      : preset === 'jpeg' || preset === 'compress' || preset === 'exam-kb'
+        ? 'image/jpeg'
+        : 'image/webp'
   );
   const [quality, setQuality] = useState(75);
   const [maxDim, setMaxDim] = useState(preset === 'resize' ? 1280 : 0);
+  const [targetKb, setTargetKb] = useState(preset === 'exam-kb' ? 50 : 0);
   const [results, setResults] = useState([]);
   const [origPreview, setOrigPreview] = useState(() => (hasInitImg ? URL.createObjectURL(initialFile) : null));
   const [compPreview, setCompPreview] = useState(null);
@@ -570,30 +675,38 @@ export function ImageBatchTool({ initialFile, preset, onFileRecord, onStatus }) 
   const processAll = async (targetFiles = files) => {
     if (!targetFiles.length) return;
     setBusy(true);
-    const out = await processBatchFilesAsync(targetFiles, format, quality, maxDim);
+    const out = await processBatchFilesAsync(targetFiles, format, quality, maxDim, targetKb);
     setResults(out);
     if (out[0]) {
       setOrigPreview(URL.createObjectURL(targetFiles[0]));
       setCompPreview(out[0].url);
     }
     setBusy(false);
-    onStatus?.(`Processed ${out.length} image(s)`);
+    onStatus?.(
+      targetKb > 0
+        ? `Compressed ${out.length} image(s) to <= ${targetKb} KB locally`
+        : `Processed ${out.length} image(s) locally`
+    );
   };
 
   useEffect(() => {
     if (files.length !== 1) return;
     let cancelled = false;
-    processBatchFilesAsync(files, format, quality, maxDim).then((out) => {
+    processBatchFilesAsync(files, format, quality, maxDim, targetKb).then((out) => {
       if (cancelled) return;
       setResults(out);
       if (out[0]) {
         setOrigPreview(URL.createObjectURL(files[0]));
         setCompPreview(out[0].url);
       }
-      onStatus?.(`Processed ${out.length} image(s)`);
+      onStatus?.(
+        targetKb > 0
+          ? `Solved ${formatBytes(out[0]?.newSize || 0)} for ${targetKb} KB target`
+          : `Processed ${out.length} image(s)`
+      );
     });
     return () => { cancelled = true; };
-  }, [files, format, quality, maxDim, onStatus]);
+  }, [files, format, quality, maxDim, targetKb, onStatus]);
 
   const downloadZip = async () => {
     const zip = new JSZip();
@@ -618,7 +731,7 @@ export function ImageBatchTool({ initialFile, preset, onFileRecord, onStatus }) 
         }} />
         <Upload size={28} className="jk-drop-icon" />
         <h3>{files.length ? `${files.length} image(s) selected` : 'Drop one or multiple images'}</h3>
-        <p>Live side-by-side comparison, quality slider, max dimensions, EXIF strip &amp; batch ZIP</p>
+        <p>Exact Target KB solver (20 KB / 50 KB / 100 KB for forms &amp; exams), quality slider, max dimensions, EXIF strip &amp; batch ZIP</p>
         <div className="jk-row-actions">
           <button type="button" className="jk-btn-secondary">Select Images</button>
           <button type="button" className="jk-btn-secondary" onClick={async (e) => {
@@ -628,6 +741,57 @@ export function ImageBatchTool({ initialFile, preset, onFileRecord, onStatus }) 
             setOrigPreview(URL.createObjectURL(f));
             processAll([f]);
           }}>Try Sample Photo</button>
+        </div>
+      </div>
+
+      {/* Exact Target KB Presets (Signature Exam / Portal Form Compressor) */}
+      <div className="jk-card-box">
+        <div className="jk-control-group">
+          <label>Exact Target File Size (Exam / Visa / Portal Forms)</label>
+          <div className="jk-row-actions" style={{ flexWrap: 'wrap' }}>
+            {[
+              [0, 'Manual Quality'],
+              [20, '20 KB'],
+              [50, '50 KB'],
+              [100, '100 KB'],
+              [200, '200 KB'],
+              [500, '500 KB'],
+            ].map(([kb, label]) => (
+              <button
+                key={kb}
+                type="button"
+                className={`jk-chip-btn ${targetKb === kb ? 'is-active' : ''}`}
+                onClick={() => {
+                  setTargetKb(kb);
+                  if (kb > 0 && format === 'image/png') setFormat('image/jpeg');
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            <label className="jk-inline-label" style={{ marginLeft: 4 }}>
+              Custom KB:
+              <input
+                type="number"
+                className="jk-input jk-mono"
+                style={{ width: 92 }}
+                min={0}
+                max={10000}
+                placeholder="e.g. 50"
+                value={targetKb || ''}
+                onChange={(e) => {
+                  const val = Math.max(0, Number(e.target.value) || 0);
+                  setTargetKb(val);
+                  if (val > 0 && format === 'image/png') setFormat('image/jpeg');
+                }}
+              />
+            </label>
+          </div>
+          {targetKb > 0 && (
+            <span className="jk-muted">
+              Auto-solves optimal quality and gracefully steps down dimensions if needed so output fits under <strong>{targetKb} KB</strong> in browser memory.
+            </span>
+          )}
         </div>
       </div>
 
@@ -646,9 +810,16 @@ export function ImageBatchTool({ initialFile, preset, onFileRecord, onStatus }) 
             <div className="jk-card-box jk-controls-col">
               <div className="jk-mini-label">Result</div>
               <div className="jk-kv-card"><span>Original → Output</span><strong>{formatBytes(first.origSize)} → {formatBytes(first.newSize)}</strong></div>
-              <div className="jk-kv-card"><span>Savings</span><strong>{savingsPct >= 0 ? `${savingsPct}% smaller` : `${-savingsPct}% larger`}</strong></div>
+              <div className="jk-kv-card">
+                <span>{targetKb > 0 ? `Target (${targetKb} KB)` : 'Savings'}</span>
+                <strong>
+                  {targetKb > 0
+                    ? `${(first.newSize / 1024).toFixed(1)} KB (Q${first.solvedQuality}%)`
+                    : savingsPct >= 0 ? `${savingsPct}% smaller` : `${-savingsPct}% larger`}
+                </strong>
+              </div>
               <div className="jk-kv-card"><span>Dimensions</span><strong>{first.origW}×{first.origH} → {first.w}×{first.h} px</strong></div>
-              <p className="jk-muted">Re-encoding removes EXIF metadata, including GPS location.</p>
+              <p className="jk-muted">Re-encoding strips EXIF metadata, including camera model and GPS coordinates.</p>
               <button className="jk-btn-primary" onClick={() => downloadBlob(first.blob, first.name)}><Download size={14} /> Download</button>
             </div>
           )}
@@ -661,10 +832,13 @@ export function ImageBatchTool({ initialFile, preset, onFileRecord, onStatus }) 
           <select value={format} onChange={(e) => setFormat(e.target.value)} className="jk-select">
             <option value="image/jpeg">JPEG</option>
             <option value="image/webp">WebP</option>
-            <option value="image/png">PNG</option>
+            <option value="image/png" disabled={targetKb > 0}>PNG {targetKb > 0 ? '(Manual mode only)' : ''}</option>
           </select>
         </div>
-        <div className="jk-control-group"><label>Quality: {quality}%</label><input type="range" min={1} max={100} value={quality} onChange={(e) => setQuality(Number(e.target.value))} /></div>
+        <div className="jk-control-group">
+          <label>{targetKb > 0 ? 'Quality: Auto-solved for target KB' : `Quality: ${quality}%`}</label>
+          <input type="range" min={1} max={100} value={quality} disabled={targetKb > 0} onChange={(e) => setQuality(Number(e.target.value))} />
+        </div>
         <div className="jk-control-group">
           <label>Max Dimension</label>
           <select value={maxDim} onChange={(e) => setMaxDim(Number(e.target.value))} className="jk-select">

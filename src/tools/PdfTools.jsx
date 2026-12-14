@@ -9,312 +9,42 @@ import { generateSamplePdfFile } from '../utils/sampleGenerators';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
-// ─── 0. 3-Pane PDF Editor & Studio ────────────────────────────────────────────
-async function parseSimplePdfPages(fileList) {
-  const arr = Array.from(fileList || []);
-  const loaded = [];
-  for (const f of arr) {
-    const pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const p = await pdf.getPage(i);
-      const vp = p.getViewport({ scale: 1.25 });
-      const c = document.createElement('canvas');
-      c.width = vp.width;
-      c.height = vp.height;
-      await p.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-      loaded.push({
-        id: crypto.randomUUID(),
-        width: vp.width,
-        height: vp.height,
-        bgDataUrl: c.toDataURL('image/png'),
-        ops: [],
-      });
-    }
-  }
-  return loaded;
-}
+// (3-Pane PDF Editor is implemented in PdfEditorPro.jsx)
 
-export function PdfEditorTool({ initialFile, onFileRecord, onStatus }) {
-  const [pages, setPages] = useState([]); // { id, width, height, bgDataUrl, ops: [] }
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [toolMode, setToolMode] = useState('pen'); // pen | highlight | rect | redact | text
-  const [textInput, setTextInput] = useState('Approved');
-  const [color, setColor] = useState('#3554f5');
-  const [drawing, setDrawing] = useState(false);
-  const [curOp, setCurOp] = useState(null);
-  const [titleMeta, setTitleMeta] = useState('Untitled Document');
-  const canvasRef = useRef(null);
-  const inputRef = useRef(null);
-
-  const startBlank = () => {
-    setPages([{ id: crypto.randomUUID(), width: 595, height: 842, bgDataUrl: null, ops: [] }]);
-    setActiveIdx(0);
-    onStatus?.('Started blank A4 page');
-  };
-
-  const loadFiles = async (fileList) => {
-    const arr = Array.from(fileList || []);
-    if (!arr.length) return;
-    arr.forEach((f) => onFileRecord?.(f));
-    const loaded = await parseSimplePdfPages(arr);
-    setPages((prev) => [...prev, ...loaded]);
-    onStatus?.(`Loaded ${loaded.length} page(s) into PDF Editor`);
-  };
-
-  useEffect(() => {
-    if (!initialFile?.name?.toLowerCase().endsWith('.pdf')) return;
-    let cancelled = false;
-    onFileRecord?.(initialFile);
-    parseSimplePdfPages([initialFile]).then((loaded) => {
-      if (cancelled) return;
-      setPages((prev) => [...prev, ...loaded]);
-      onStatus?.(`Loaded ${loaded.length} page(s) into PDF Editor`);
-    });
-    return () => { cancelled = true; };
-  }, [initialFile, onFileRecord, onStatus]);
-
-  const activePage = pages[activeIdx] || null;
-
-  useEffect(() => {
-    if (!activePage || !canvasRef.current) return;
-    const c = canvasRef.current;
-    const ctx = c.getContext('2d');
-    c.width = activePage.width;
-    c.height = activePage.height;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, c.width, c.height);
-
-    const drawOps = () => {
-      const allOps = curOp ? [...activePage.ops, curOp] : activePage.ops;
-      for (const op of allOps) {
-        ctx.save();
-        if (op.type === 'pen' || op.type === 'highlight') {
-          ctx.strokeStyle = op.color;
-          ctx.globalAlpha = op.type === 'highlight' ? 0.35 : 1;
-          ctx.lineWidth = op.type === 'highlight' ? 16 : 2.5;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          op.pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-          ctx.stroke();
-        } else if (op.type === 'rect' || op.type === 'redact') {
-          if (op.type === 'redact') {
-            ctx.fillStyle = '#000000';
-            ctx.fillRect(op.x, op.y, op.w, op.h);
-          } else {
-            ctx.strokeStyle = op.color;
-            ctx.lineWidth = 2;
-            ctx.strokeRect(op.x, op.y, op.w, op.h);
-          }
-        } else if (op.type === 'text') {
-          ctx.fillStyle = op.color;
-          ctx.font = '600 18px sans-serif';
-          ctx.fillText(op.text, op.x, op.y);
-        }
-        ctx.restore();
-      }
-    };
-
-    if (activePage.bgDataUrl) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        drawOps();
-      };
-      img.src = activePage.bgDataUrl;
-    } else {
-      drawOps();
-    }
-  }, [activePage, curOp]);
-
-  const getPt = (e) => {
-    const r = canvasRef.current.getBoundingClientRect();
-    return [((e.clientX - r.left) * canvasRef.current.width) / r.width, ((e.clientY - r.top) * canvasRef.current.height) / r.height];
-  };
-
-  const onDown = (e) => {
-    if (!activePage) return;
-    const [x, y] = getPt(e);
-    if (toolMode === 'text') {
-      const next = pages.map((p, i) => (i === activeIdx ? { ...p, ops: [...p.ops, { type: 'text', x, y, text: textInput || 'Text', color }] } : p));
-      setPages(next);
-      return;
-    }
-    setDrawing(true);
-    if (toolMode === 'pen' || toolMode === 'highlight') {
-      setCurOp({ type: toolMode, color: toolMode === 'highlight' ? '#f6dc84' : color, pts: [[x, y]] });
-    } else {
-      setCurOp({ type: toolMode, color, x, y, w: 0, h: 0 });
-    }
-  };
-
-  const onMove = (e) => {
-    if (!drawing || !curOp) return;
-    const [x, y] = getPt(e);
-    if (curOp.type === 'pen' || curOp.type === 'highlight') {
-      setCurOp({ ...curOp, pts: [...curOp.pts, [x, y]] });
-    } else {
-      setCurOp({ ...curOp, w: x - curOp.x, h: y - curOp.y });
-    }
-  };
-
-  const onUp = () => {
-    if (!drawing || !curOp) return;
-    setPages(pages.map((p, i) => (i === activeIdx ? { ...p, ops: [...p.ops, curOp] } : p)));
-    setCurOp(null);
-    setDrawing(false);
-  };
-
-  const undoOp = () => {
-    if (!activePage || !activePage.ops.length) return;
-    setPages(pages.map((p, i) => (i === activeIdx ? { ...p, ops: p.ops.slice(0, -1) } : p)));
-  };
-
-  const exportPdf = async () => {
-    const doc = await PDFDocument.create();
-    doc.setTitle(titleMeta);
-    for (let idx = 0; idx < pages.length; idx++) {
-      const pg = pages[idx];
-      const off = document.createElement('canvas');
-      off.width = pg.width;
-      off.height = pg.height;
-      const ctx = off.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, off.width, off.height);
-      if (pg.bgDataUrl) {
-        const im = await new Promise((res) => { const el = new Image(); el.onload = () => res(el); el.src = pg.bgDataUrl; });
-        ctx.drawImage(im, 0, 0, off.width, off.height);
-      }
-      for (const op of pg.ops) {
-        ctx.save();
-        if (op.type === 'pen' || op.type === 'highlight') {
-          ctx.strokeStyle = op.color;
-          ctx.globalAlpha = op.type === 'highlight' ? 0.35 : 1;
-          ctx.lineWidth = op.type === 'highlight' ? 16 : 2.5;
-          ctx.beginPath();
-          op.pts.forEach(([x, y], j) => (j === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-          ctx.stroke();
-        } else if (op.type === 'redact') {
-          ctx.fillStyle = '#000000';
-          ctx.fillRect(op.x, op.y, op.w, op.h);
-        } else if (op.type === 'rect') {
-          ctx.strokeStyle = op.color;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(op.x, op.y, op.w, op.h);
-        } else if (op.type === 'text') {
-          ctx.fillStyle = op.color;
-          ctx.font = '600 18px sans-serif';
-          ctx.fillText(op.text, op.x, op.y);
-        }
-        ctx.restore();
-      }
-      const pngBlob = await new Promise((res) => off.toBlob(res, 'image/png'));
-      const png = await doc.embedPng(await pngBlob.arrayBuffer());
-      const page = doc.addPage([pg.width, pg.height]);
-      page.drawImage(png, { x: 0, y: 0, width: pg.width, height: pg.height });
-    }
-    downloadBlob(new Blob([await doc.save()], { type: 'application/pdf' }), `${titleMeta || 'edited'}.pdf`);
-  };
-
-  const rotateActivePage = () => {
-    if (!activePage) return;
-    setPages(pages.map((p, i) => (i === activeIdx ? { ...p, width: p.height, height: p.width } : p)));
-  };
-
-  if (!pages.length) {
-    return (
-      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
-        <input ref={inputRef} type="file" accept=".pdf" multiple hidden onChange={(e) => loadFiles(e.target.files)} />
-        <Upload size={30} className="jk-drop-icon" />
-        <h3>Drop a PDF to edit</h3>
-        <p>Draw, add text, highlight, redact securely, insert blank pages, reorder &amp; export</p>
-        <div className="jk-row-actions">
-          <button type="button" className="jk-btn-primary">Choose files</button>
-          <button type="button" className="jk-btn-secondary" onClick={(e) => { e.stopPropagation(); startBlank(); }}>
-            Start with a blank page
-          </button>
-          <button type="button" className="jk-btn-secondary" onClick={async (e) => {
-            e.stopPropagation();
-            loadFiles([await generateSamplePdfFile()]);
-          }}>Try Sample PDF</button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="jk-panel-stack">
-      <div className="jk-row-actions">
-        {['pen', 'highlight', 'rect', 'redact', 'text'].map((m) => (
-          <button key={m} className={`jk-chip-btn ${toolMode === m ? 'is-active' : ''}`} onClick={() => setToolMode(m)}>
-            {m.toUpperCase()}
-          </button>
-        ))}
-        {toolMode === 'text' && (
-          <input className="jk-input" style={{ width: 150 }} value={textInput} onChange={(e) => setTextInput(e.target.value)} placeholder="Click page to place" />
-        )}
-        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
-        <button className="jk-btn-secondary" onClick={undoOp}>Undo</button>
-        <button className="jk-btn-secondary" onClick={() => setPages([...pages, { id: crypto.randomUUID(), width: 595, height: 842, bgDataUrl: null, ops: [] }])}>+ Blank Page</button>
-        <button className="jk-btn-primary" onClick={exportPdf}><Download size={14} /> Export PDF</button>
-      </div>
-
-      <div className="jk-3pane">
-        <div className="jk-card-box">
-          <div className="jk-mini-label">Pages ({pages.length})</div>
-          <div className="jk-mini-list">
-            {pages.map((p, idx) => (
-              <div key={p.id} className={`jk-mini-row ${idx === activeIdx ? 'is-active' : ''}`} onClick={() => setActiveIdx(idx)} style={{ cursor: 'pointer' }}>
-                <span>Page {idx + 1}</span>
-                {pages.length > 1 && (
-                  <button className="jk-icon-btn" onClick={(e) => {
-                    e.stopPropagation();
-                    const next = pages.filter((_, j) => j !== idx);
-                    setPages(next);
-                    setActiveIdx(Math.max(0, Math.min(activeIdx, next.length - 1)));
-                  }}><Trash2 size={12} /></button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="jk-preview-box" style={{ background: 'var(--surface-2)', overflow: 'auto' }}>
-          <canvas
-            ref={canvasRef}
-            style={{ maxWidth: '100%', boxShadow: 'var(--sh)', cursor: 'crosshair', background: '#fff' }}
-            onMouseDown={onDown}
-            onMouseMove={onMove}
-            onMouseUp={onUp}
-            onMouseLeave={onUp}
-          />
-        </div>
-
-        <div className="jk-card-box jk-controls-col">
-          <div className="jk-mini-label">Page {activeIdx + 1} of {pages.length}</div>
-          <div className="jk-control-group">
-            <label>Document Title</label>
-            <input className="jk-input" value={titleMeta} onChange={(e) => setTitleMeta(e.target.value)} />
-          </div>
-          <div className="jk-kv-card"><span>Size</span><strong>{Math.round(activePage.width)} × {Math.round(activePage.height)} pt</strong></div>
-          <div className="jk-kv-card"><span>Annotations</span><strong>{activePage.ops.length}</strong></div>
-          <button className="jk-btn-secondary" onClick={rotateActivePage}><RotateCw size={14} /> Swap Portrait/Landscape</button>
-          <button className="jk-btn-secondary" onClick={() => setPages([])}>Close Document</button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─── 1. Merge PDF ─────────────────────────────────────────────────────────────
 export function PdfMergeTool({ initialFile, onFileRecord, onStatus }) {
   const hasInitPdf = Boolean(initialFile?.name?.toLowerCase().endsWith('.pdf'));
   const [files, setFiles] = useState(() => (hasInitPdf ? [initialFile] : []));
   const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const inputRef = useRef(null);
 
   useEffect(() => {
     if (hasInitPdf) onFileRecord?.(initialFile);
   }, [hasInitPdf, initialFile, onFileRecord]);
+
+  const appendPdfFiles = (incoming) => {
+    const pdfs = Array.from(incoming || []).filter(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (!pdfs.length) return;
+    setFiles((prev) => [...prev, ...pdfs]);
+    pdfs.forEach((f) => onFileRecord?.(f));
+    onStatus?.(`Added ${pdfs.length} PDF(s) to merge queue`);
+  };
+
+  const loadSamplePdfs = async (e) => {
+    e.stopPropagation();
+    setBusy(true);
+    try {
+      const f1 = await generateSamplePdfFile('cover-letter-sample.pdf');
+      const f2 = await generateSamplePdfFile('appendix-report-sample.pdf');
+      appendPdfFiles([f1, f2]);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const move = (idx, dir) => {
     const next = [...files];
@@ -347,16 +77,37 @@ export function PdfMergeTool({ initialFile, onFileRecord, onStatus }) {
 
   return (
     <div className="jk-panel-stack">
-      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
-        <input ref={inputRef} type="file" accept=".pdf,application/pdf" multiple hidden onChange={(e) => {
-          const list = Array.from(e.target.files || []);
-          setFiles((prev) => [...prev, ...list]);
-          list.forEach((f) => onFileRecord?.(f));
-        }} />
+      <div
+        className={`jk-dropzone ${dragging ? 'is-dragging' : ''}`}
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          appendPdfFiles(e.dataTransfer.files);
+        }}
+      >
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".pdf,application/pdf"
+          multiple
+          hidden
+          onChange={(e) => appendPdfFiles(e.target.files)}
+        />
         <Upload size={28} className="jk-drop-icon" />
-        <h3>Add PDF files to merge</h3>
+        <h3>Drop or add PDF files to merge</h3>
         <p>Reorder them below and combine locally into one PDF</p>
-        <button type="button" className="jk-btn-secondary">Add PDFs</button>
+        <div className="jk-row-actions">
+          <button type="button" className="jk-btn-primary">Add PDFs</button>
+          <button type="button" className="jk-btn-secondary" disabled={busy} onClick={loadSamplePdfs}>
+            Load 2 Sample PDFs
+          </button>
+        </div>
       </div>
 
       {files.length > 0 && (
@@ -365,18 +116,23 @@ export function PdfMergeTool({ initialFile, onFileRecord, onStatus }) {
             <div key={`${f.name}-${i}`} className="jk-result-row">
               <span><strong>{i + 1}. {f.name}</strong> <span className="jk-muted">({formatBytes(f.size)})</span></span>
               <div className="jk-row-actions">
-                <button className="jk-icon-btn" onClick={() => move(i, -1)}><ArrowUp size={14} /></button>
-                <button className="jk-icon-btn" onClick={() => move(i, 1)}><ArrowDown size={14} /></button>
-                <button className="jk-icon-btn" onClick={() => setFiles(files.filter((_, j) => j !== i))}><Trash2 size={14} /></button>
+                <button className="jk-icon-btn" onClick={() => move(i, -1)} aria-label="Move up"><ArrowUp size={14} /></button>
+                <button className="jk-icon-btn" onClick={() => move(i, 1)} aria-label="Move down"><ArrowDown size={14} /></button>
+                <button className="jk-icon-btn" onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="Remove"><Trash2 size={14} /></button>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      <button className="jk-btn-primary" style={{ width: 'fit-content' }} disabled={files.length < 2 || busy} onClick={merge}>
-        <Download size={15} /> {busy ? 'Merging...' : `Merge ${files.length} PDF(s)`}
-      </button>
+      <div className="jk-row-actions">
+        <button className="jk-btn-primary" style={{ width: 'fit-content' }} disabled={files.length < 2 || busy} onClick={merge}>
+          <Download size={15} /> {busy ? 'Merging...' : `Merge ${files.length} PDF(s)`}
+        </button>
+        {files.length > 0 && (
+          <button className="jk-btn-secondary" onClick={() => setFiles([])}>Clear All</button>
+        )}
+      </div>
     </div>
   );
 }
@@ -977,3 +733,695 @@ export function TextToPdfTool({ initialText }) {
     </div>
   );
 }
+
+// ─── 11. Local PDF Compressor (DPI + JPEG Quality + Live Byte Savings) ────────
+export function PdfCompressTool({ initialFile, onFileRecord, onStatus }) {
+  const hasInitPdf = Boolean(initialFile?.name?.toLowerCase().endsWith('.pdf'));
+  const [file, setFile] = useState(() => (hasInitPdf ? initialFile : null));
+  const [scale, setScale] = useState(1.2);
+  const [quality, setQuality] = useState(0.68);
+  const [stripMeta, setStripMeta] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null); // { blob, bytes, pages }
+  const inputRef = useRef(null);
+
+  const compress = async () => {
+    if (!file) return;
+    setBusy(true);
+    setResult(null);
+    onStatus?.(`Compressing ${file.name}...`);
+    try {
+      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      const out = await PDFDocument.create();
+      if (!stripMeta) out.setTitle(file.name.replace(/\.pdf$/i, ''));
+
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const vp = page.getViewport({ scale });
+        const origVp = page.getViewport({ scale: 1 });
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(vp.width));
+        c.height = Math.max(1, Math.round(vp.height));
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        const jpgBlob = await new Promise((res) => c.toBlob(res, 'image/jpeg', quality));
+        const jpg = await out.embedJpg(await jpgBlob.arrayBuffer());
+        const outPage = out.addPage([origVp.width, origVp.height]);
+        outPage.drawImage(jpg, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+      }
+      const bytes = await out.save({ useObjectStreams: true });
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      setResult({ blob, bytes: blob.size, pages: pdf.numPages });
+      const pct = Math.round((1 - blob.size / file.size) * 100);
+      onStatus?.(`Compressed ${file.name}: ${formatBytes(file.size)} → ${formatBytes(blob.size)} (${pct >= 0 ? `${pct}% saved` : `+${Math.abs(pct)}%`})`);
+    } catch (e) {
+      onStatus?.(`Compression failed: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
+        <input ref={inputRef} type="file" accept=".pdf,application/pdf" hidden onChange={(e) => {
+          const f = e.target.files[0];
+          if (f) { setFile(f); setResult(null); onFileRecord?.(f); }
+        }} />
+        <Upload size={28} className="jk-drop-icon" />
+        <h3>{file ? `${file.name} (${formatBytes(file.size)})` : 'Drop a PDF to compress locally'}</h3>
+        <p>Re-encodes pages cleanly via Canvas JPEG + pdf-lib object streams with zero uploads</p>
+        <div className="jk-row-actions">
+          <button type="button" className="jk-btn-primary">{file ? 'Change PDF' : 'Choose PDF'}</button>
+          <button type="button" className="jk-btn-secondary" onClick={async (e) => {
+            e.stopPropagation();
+            const f = await generateSamplePdfFile('sample-report.pdf');
+            setFile(f); setResult(null);
+          }}>Try Sample PDF</button>
+        </div>
+      </div>
+
+      <div className="jk-controls-row">
+        <div className="jk-control-group">
+          <label>Preset</label>
+          <div className="jk-seg-row">
+            <button onClick={() => { setScale(0.85); setQuality(0.5); }}>Smallest</button>
+            <button onClick={() => { setScale(1.2); setQuality(0.68); }}>Balanced</button>
+            <button onClick={() => { setScale(1.6); setQuality(0.82); }}>High Quality</button>
+          </div>
+        </div>
+        <div className="jk-control-group">
+          <label>Render Scale: {Math.round(scale * 72)} DPI</label>
+          <input type="range" min={0.7} max={2.0} step={0.1} value={scale} onChange={(e) => setScale(Number(e.target.value))} />
+        </div>
+        <div className="jk-control-group">
+          <label>JPEG Quality: {Math.round(quality * 100)}%</label>
+          <input type="range" min={0.35} max={0.92} step={0.03} value={quality} onChange={(e) => setQuality(Number(e.target.value))} />
+        </div>
+      </div>
+
+      <label className="jk-check-row">
+        <input type="checkbox" checked={stripMeta} onChange={(e) => setStripMeta(e.target.checked)} /> Strip PDF author/creator metadata
+      </label>
+
+      <div className="jk-row-actions">
+        <button className="jk-btn-primary" disabled={!file || busy} onClick={compress}>
+          {busy ? 'Compressing pages...' : 'Compress PDF'}
+        </button>
+        {result && (
+          <button className="jk-btn-success" onClick={() => downloadBlob(result.blob, `${file.name.replace(/\.pdf$/i, '')}-compressed.pdf`)}>
+            <Download size={14} /> Download Compressed PDF ({formatBytes(result.bytes)})
+          </button>
+        )}
+      </div>
+
+      {result && file && (
+        <div className="jk-kv-grid">
+          <div className="jk-kv-card"><span>Original</span><strong>{formatBytes(file.size)}</strong></div>
+          <div className="jk-kv-card"><span>Compressed</span><strong>{formatBytes(result.bytes)}</strong></div>
+          <div className="jk-kv-card">
+            <span>Reduction</span>
+            <strong>{file.size > 0 ? `${Math.round((1 - result.bytes / file.size) * 100)}%` : '0%'}</strong>
+          </div>
+          <div className="jk-kv-card"><span>Pages</span><strong>{result.pages}</strong></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── 12. PDF Compare (Side-by-Side LCS Text Diff) ─────────────────────────────
+function computeLcsLines(aLines, bLines) {
+  const m = Math.min(aLines.length, 400);
+  const n = Math.min(bLines.length, 400);
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = aLines[i] === bLines[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (aLines[i] === bLines[j]) {
+      out.push({ type: 'same', text: aLines[i++] });
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ type: 'del', text: aLines[i++] });
+    } else {
+      out.push({ type: 'add', text: bLines[j++] });
+    }
+  }
+  while (i < m) out.push({ type: 'del', text: aLines[i++] });
+  while (j < n) out.push({ type: 'add', text: bLines[j++] });
+  return out;
+}
+
+export function PdfCompareTool({ initialFile, onStatus }) {
+  const [fileA, setFileA] = useState(() => (initialFile?.name?.toLowerCase().endsWith('.pdf') ? initialFile : null));
+  const [fileB, setFileB] = useState(null);
+  const [diff, setDiff] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const refA = useRef(null);
+  const refB = useRef(null);
+
+  const runCompare = async () => {
+    if (!fileA || !fileB) return;
+    setBusy(true);
+    try {
+      const [resA, resB] = await Promise.all([extractPdfTextAsync(fileA), extractPdfTextAsync(fileB)]);
+      const aLines = resA.full.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const bLines = resB.full.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const rows = computeLcsLines(aLines, bLines);
+      setDiff({
+        rows,
+        added: rows.filter((r) => r.type === 'add').length,
+        removed: rows.filter((r) => r.type === 'del').length,
+        same: rows.filter((r) => r.type === 'same').length,
+      });
+      onStatus?.(`Compared ${fileA.name} vs ${fileB.name}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-row-actions">
+        <input ref={refA} type="file" accept=".pdf" hidden onChange={(e) => e.target.files[0] && setFileA(e.target.files[0])} />
+        <input ref={refB} type="file" accept=".pdf" hidden onChange={(e) => e.target.files[0] && setFileB(e.target.files[0])} />
+        <button className="jk-btn-secondary" onClick={() => refA.current?.click()}><Upload size={14} /> {fileA ? fileA.name : 'Choose PDF A (Original)'}</button>
+        <button className="jk-btn-secondary" onClick={() => refB.current?.click()}><Upload size={14} /> {fileB ? fileB.name : 'Choose PDF B (Revised)'}</button>
+        <button className="jk-btn-primary" disabled={!fileA || !fileB || busy} onClick={runCompare}>{busy ? 'Comparing...' : 'Compare PDFs'}</button>
+      </div>
+      {diff && (
+        <>
+          <div className="jk-kv-grid">
+            <div className="jk-kv-card"><span>Unchanged Lines</span><strong>{diff.same}</strong></div>
+            <div className="jk-kv-card"><span>Added (+)</span><strong>{diff.added}</strong></div>
+            <div className="jk-kv-card"><span>Removed (−)</span><strong>{diff.removed}</strong></div>
+          </div>
+          <div className="jk-diff-box">
+            {diff.rows.map((r, idx) => (
+              <div key={idx} className={`jk-diff-line is-${r.type}`}>
+                {r.type === 'add' ? '+ ' : r.type === 'del' ? '- ' : '  '}{r.text}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── 13. PDF Crop Margins Tool (Visual CropBox Trimming) ──────────────────────
+export function PdfCropTool({ initialFile, onFileRecord, onStatus }) {
+  const hasInitPdf = Boolean(initialFile?.name?.toLowerCase().endsWith('.pdf'));
+  const [file, setFile] = useState(() => (hasInitPdf ? initialFile : null));
+  const [margins, setMargins] = useState({ top: 36, right: 36, bottom: 36, left: 36 });
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [pageMeta, setPageMeta] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+
+  const loadPdfPreview = async (f) => {
+    setFile(f);
+    onFileRecord?.(f);
+    try {
+      const buf = await f.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const page = await pdf.getPage(1);
+      const vp = page.getViewport({ scale: 1.0 });
+      const c = document.createElement('canvas');
+      c.width = vp.width;
+      c.height = vp.height;
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      setPreviewUrl(c.toDataURL('image/png'));
+      setPageMeta({ w: Math.round(vp.width), h: Math.round(vp.height), pages: pdf.numPages });
+      onStatus?.(`Loaded ${f.name} (${pdf.numPages} pages · ${Math.round(vp.width)}×${Math.round(vp.height)} pt)`);
+    } catch {
+      onStatus?.('Unable to preview PDF page');
+    }
+  };
+
+  const applyCrop = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const doc = await PDFDocument.load(await file.arrayBuffer());
+      const pages = doc.getPages();
+      for (const page of pages) {
+        const { width, height } = page.getSize();
+        const x = Math.min(margins.left, width - 40);
+        const y = Math.min(margins.bottom, height - 40);
+        const w = Math.max(40, width - margins.left - margins.right);
+        const h = Math.max(40, height - margins.top - margins.bottom);
+        page.setCropBox(x, y, w, h);
+        page.setMediaBox(x, y, w, h);
+      }
+      const out = await doc.save();
+      downloadBlob(new Blob([out], { type: 'application/pdf' }), `${file.name.replace(/\.pdf$/i, '')}-cropped.pdf`);
+      onStatus?.(`Cropped ${pages.length} page(s) in browser memory`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
+        <input ref={inputRef} type="file" accept=".pdf" hidden onChange={(e) => e.target.files[0] && loadPdfPreview(e.target.files[0])} />
+        <Upload size={28} className="jk-drop-icon" />
+        <h3>{file ? file.name : 'Drop a PDF to crop page margins'}</h3>
+        <p>Trim whitespace or scanner borders cleanly across every page using real PDF CropBox &amp; MediaBox geometry</p>
+        <div className="jk-row-actions">
+          <button type="button" className="jk-btn-secondary">Select PDF</button>
+          <button type="button" className="jk-btn-secondary" onClick={async (e) => {
+            e.stopPropagation();
+            const f = await generateSamplePdfFile('sample-crop.pdf');
+            loadPdfPreview(f);
+          }}>Try Sample PDF</button>
+        </div>
+      </div>
+
+      {previewUrl && pageMeta && (
+        <div className="jk-split-workspace">
+          <div className="jk-preview-box" style={{ padding: 20 }}>
+            <div style={{ position: 'relative', display: 'inline-block', maxWidth: 340 }}>
+              <img src={previewUrl} alt="PDF Page 1" style={{ width: '100%', display: 'block', borderRadius: 6 }} />
+              <div
+                style={{
+                  position: 'absolute',
+                  top: `${Math.min(45, (margins.top / pageMeta.h) * 100)}%`,
+                  bottom: `${Math.min(45, (margins.bottom / pageMeta.h) * 100)}%`,
+                  left: `${Math.min(45, (margins.left / pageMeta.w) * 100)}%`,
+                  right: `${Math.min(45, (margins.right / pageMeta.w) * 100)}%`,
+                  border: '2px dashed var(--yellow)',
+                  boxShadow: '0 0 0 999px rgba(0,0,0,0.42)',
+                  pointerEvents: 'none',
+                }}
+              />
+            </div>
+          </div>
+          <div className="jk-card-box jk-controls-col">
+            <div className="jk-mini-label">Crop Margins (points · 72 pt = 1 in)</div>
+            {['top', 'right', 'bottom', 'left'].map((side) => (
+              <div key={side} className="jk-control-group">
+                <label style={{ textTransform: 'capitalize' }}>{side}: {margins[side]} pt</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  value={margins[side]}
+                  onChange={(e) => setMargins((m) => ({ ...m, [side]: Number(e.target.value) }))}
+                />
+              </div>
+            ))}
+            <div className="jk-row-actions">
+              <button type="button" className="jk-chip-btn" onClick={() => setMargins({ top: 36, right: 36, bottom: 36, left: 36 })}>0.5&quot; Trim</button>
+              <button type="button" className="jk-chip-btn" onClick={() => setMargins({ top: 72, right: 72, bottom: 72, left: 72 })}>1.0&quot; Trim</button>
+              <button type="button" className="jk-chip-btn" onClick={() => setMargins({ top: 0, right: 0, bottom: 0, left: 0 })}>Reset</button>
+            </div>
+            <button className="jk-btn-primary" disabled={busy} onClick={applyCrop}>
+              <Download size={14} /> {busy ? 'Cropping...' : `Crop & Download (${pageMeta.pages} pages)`}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── 14. PDF to Grayscale / High-Contrast Print B&W ───────────────────────────
+export function PdfGrayscaleTool({ initialFile, onFileRecord, onStatus }) {
+  const hasInitPdf = Boolean(initialFile?.name?.toLowerCase().endsWith('.pdf'));
+  const [file, setFile] = useState(() => (hasInitPdf ? initialFile : null));
+  const [mode, setMode] = useState('grayscale');
+  const [contrast, setContrast] = useState(115);
+  const [dpiScale, setDpiScale] = useState(1.5);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+
+  const convert = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const src = await pdfjsLib.getDocument({ data: buf }).promise;
+      const outDoc = await PDFDocument.create();
+
+      for (let i = 1; i <= src.numPages; i++) {
+        const page = await src.getPage(i);
+        const origVp = page.getViewport({ scale: 1.0 });
+        const vp = page.getViewport({ scale: dpiScale });
+        const c = document.createElement('canvas');
+        c.width = vp.width;
+        c.height = vp.height;
+        const ctx = c.getContext('2d');
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+        const imgData = ctx.getImageData(0, 0, c.width, c.height);
+        const d = imgData.data;
+        const factor = contrast / 100;
+        for (let p = 0; p < d.length; p += 4) {
+          let lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+          lum = Math.max(0, Math.min(255, (lum - 128) * factor + 128));
+          if (mode === 'bw') lum = lum > 155 ? 255 : 0;
+          d[p] = d[p + 1] = d[p + 2] = lum;
+        }
+        ctx.putImageData(imgData, 0, 0);
+
+        const jpgBlob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.86));
+        const jpgBytes = await jpgBlob.arrayBuffer();
+        const embedded = await outDoc.embedJpg(jpgBytes);
+        const newPage = outDoc.addPage([origVp.width, origVp.height]);
+        newPage.drawImage(embedded, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+      }
+
+      const bytes = await outDoc.save();
+      downloadBlob(
+        new Blob([bytes], { type: 'application/pdf' }),
+        `${file.name.replace(/\.pdf$/i, '')}-${mode}.pdf`
+      );
+      onStatus?.(`Converted ${src.numPages} page(s) to ${mode === 'bw' ? 'B&W' : 'Grayscale'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
+        <input ref={inputRef} type="file" accept=".pdf" hidden onChange={(e) => {
+          const f = e.target.files[0];
+          if (f) { setFile(f); onFileRecord?.(f); }
+        }} />
+        <Upload size={28} className="jk-drop-icon" />
+        <h3>{file ? `${file.name} (${formatBytes(file.size)})` : 'Drop a PDF to convert to Grayscale / B&W'}</h3>
+        <p>Save color ink for printing or enhance scanned documents with high-contrast monochrome — 100% locally</p>
+        <div className="jk-row-actions">
+          <button type="button" className="jk-btn-secondary">Select PDF</button>
+          <button type="button" className="jk-btn-secondary" onClick={async (e) => {
+            e.stopPropagation();
+            const f = await generateSamplePdfFile('sample-color.pdf');
+            setFile(f);
+            onFileRecord?.(f);
+          }}>Try Sample PDF</button>
+        </div>
+      </div>
+
+      <div className="jk-controls-row">
+        <div className="jk-control-group">
+          <label>Output Mode</label>
+          <div className="jk-seg-row">
+            <button type="button" className={mode === 'grayscale' ? 'is-active' : ''} onClick={() => setMode('grayscale')}>Grayscale</button>
+            <button type="button" className={mode === 'bw' ? 'is-active' : ''} onClick={() => setMode('bw')}>1-Bit B&amp;W Scan</button>
+          </div>
+        </div>
+        <div className="jk-control-group">
+          <label>Contrast Boost: {contrast}%</label>
+          <input type="range" min={75} max={180} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} />
+        </div>
+        <div className="jk-control-group">
+          <label>Print Quality: {Math.round(dpiScale * 72)} DPI</label>
+          <input type="range" min={1.0} max={2.5} step={0.25} value={dpiScale} onChange={(e) => setDpiScale(Number(e.target.value))} />
+        </div>
+      </div>
+
+      <div className="jk-row-actions">
+        <button className="jk-btn-primary" disabled={!file || busy} onClick={convert}>
+          <Download size={14} /> {busy ? 'Rendering pages...' : `Convert to ${mode === 'bw' ? 'Black & White' : 'Grayscale'} PDF`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── 15. Legal & Business Bates Numbering Tool ────────────────────────────────
+export function PdfBatesTool({ initialFile, onFileRecord, onStatus }) {
+  const hasInitPdf = Boolean(initialFile?.name?.toLowerCase().endsWith('.pdf'));
+  const [file, setFile] = useState(() => (hasInitPdf ? initialFile : null));
+  const [prefix, setPrefix] = useState('EXH-');
+  const [suffix, setSuffix] = useState('');
+  const [startNum, setStartNum] = useState(1);
+  const [digits, setDigits] = useState(6);
+  const [position, setPosition] = useState('bottom-right');
+  const [fontSize, setFontSize] = useState(10);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+
+  const sampleStamp = `${prefix}${String(startNum).padStart(digits, '0')}${suffix}`;
+
+  const applyBates = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const doc = await PDFDocument.load(await file.arrayBuffer());
+      const font = await doc.embedFont(StandardFonts.CourierBold);
+      const pages = doc.getPages();
+
+      pages.forEach((page, idx) => {
+        const { width, height } = page.getSize();
+        const label = `${prefix}${String(startNum + idx).padStart(digits, '0')}${suffix}`;
+        const textWidth = font.widthOfTextAtSize(label, fontSize);
+        let x = width - textWidth - 28;
+        let y = 22;
+        if (position === 'bottom-left') { x = 28; y = 22; }
+        else if (position === 'bottom-center') { x = (width - textWidth) / 2; y = 22; }
+        else if (position === 'top-right') { x = width - textWidth - 28; y = height - 28; }
+        else if (position === 'top-left') { x = 28; y = height - 28; }
+
+        page.drawText(label, { x, y, size: fontSize, font, color: rgb(0.15, 0.15, 0.15) });
+      });
+
+      const out = await doc.save();
+      downloadBlob(new Blob([out], { type: 'application/pdf' }), `${file.name.replace(/\.pdf$/i, '')}-bates.pdf`);
+      onStatus?.(`Stamped Bates numbers ${sampleStamp}.. across ${pages.length} page(s)`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
+        <input ref={inputRef} type="file" accept=".pdf" hidden onChange={(e) => {
+          const f = e.target.files[0];
+          if (f) { setFile(f); onFileRecord?.(f); }
+        }} />
+        <Upload size={28} className="jk-drop-icon" />
+        <h3>{file ? `${file.name} (${formatBytes(file.size)})` : 'Drop a PDF for Legal Bates Numbering'}</h3>
+        <p>Stamp sequential zero-padded Bates identifiers across legal discovery, exhibits, and audit packets</p>
+        <div className="jk-row-actions">
+          <button type="button" className="jk-btn-secondary">Select PDF</button>
+          <button type="button" className="jk-btn-secondary" onClick={async (e) => {
+            e.stopPropagation();
+            const f = await generateSamplePdfFile('exhibit-packet.pdf');
+            setFile(f);
+            onFileRecord?.(f);
+          }}>Try Sample PDF</button>
+        </div>
+      </div>
+
+      <div className="jk-controls-row">
+        <div className="jk-control-group"><label>Prefix</label><input className="jk-input jk-mono" value={prefix} onChange={(e) => setPrefix(e.target.value)} /></div>
+        <div className="jk-control-group"><label>Start Number</label><input type="number" className="jk-input jk-mono" min={0} value={startNum} onChange={(e) => setStartNum(Math.max(0, Number(e.target.value) || 0))} /></div>
+        <div className="jk-control-group"><label>Zero Padding ({digits} digits)</label><input type="range" min={3} max={9} value={digits} onChange={(e) => setDigits(Number(e.target.value))} /></div>
+        <div className="jk-control-group"><label>Suffix</label><input className="jk-input jk-mono" value={suffix} onChange={(e) => setSuffix(e.target.value)} /></div>
+      </div>
+
+      <div className="jk-controls-row">
+        <div className="jk-control-group">
+          <label>Stamp Position</label>
+          <select className="jk-select" value={position} onChange={(e) => setPosition(e.target.value)}>
+            <option value="bottom-right">Bottom Right</option>
+            <option value="bottom-center">Bottom Center</option>
+            <option value="bottom-left">Bottom Left</option>
+            <option value="top-right">Top Right</option>
+            <option value="top-left">Top Left</option>
+          </select>
+        </div>
+        <div className="jk-control-group">
+          <label>Font Size: {fontSize} pt</label>
+          <input type="range" min={8} max={18} value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} />
+        </div>
+        <div className="jk-control-group">
+          <label>Live Preview (Page 1)</label>
+          <div className="jk-card-box jk-mono" style={{ padding: '10px 14px', fontWeight: 700 }}>{sampleStamp}</div>
+        </div>
+      </div>
+
+      <div className="jk-row-actions">
+        <button className="jk-btn-primary" disabled={!file || busy} onClick={applyBates}>
+          <Download size={14} /> {busy ? 'Stamping Bates numbers...' : 'Apply Bates Numbering & Download'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── 16. Secure Flattened PDF Redactor ────────────────────────────────────────
+export function PdfRedactTool({ initialFile, onFileRecord, onStatus }) {
+  const hasInitPdf = Boolean(initialFile?.name?.toLowerCase().endsWith('.pdf'));
+  const [file, setFile] = useState(() => (hasInitPdf ? initialFile : null));
+  const [pageIdx, setPageIdx] = useState(0);
+  const [pageCount, setPageCount] = useState(0);
+  const [pageImg, setPageImg] = useState(null);
+  const [boxesByPage, setBoxesByPage] = useState({});
+  const [dragBox, setDragBox] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const canvasRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const renderPagePreview = async (f, idx) => {
+    const buf = await f.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    setPageCount(pdf.numPages);
+    const safeIdx = Math.max(0, Math.min(idx, pdf.numPages - 1));
+    setPageIdx(safeIdx);
+    const page = await pdf.getPage(safeIdx + 1);
+    const vp = page.getViewport({ scale: 1.25 });
+    const c = document.createElement('canvas');
+    c.width = vp.width;
+    c.height = vp.height;
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    setPageImg({ src: c.toDataURL('image/png'), w: vp.width, h: vp.height });
+  };
+
+  useEffect(() => {
+    if (!pageImg || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    canvas.width = pageImg.w;
+    canvas.height = pageImg.h;
+    const ctx = canvas.getContext('2d');
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0);
+      const boxes = boxesByPage[pageIdx] || [];
+      ctx.fillStyle = '#000000';
+      boxes.forEach((b) => ctx.fillRect(b.x, b.y, b.w, b.h));
+      if (dragBox) {
+        ctx.fillStyle = 'rgba(0,0,0,0.75)';
+        ctx.fillRect(dragBox.x, dragBox.y, dragBox.w, dragBox.h);
+        ctx.strokeStyle = '#e8cd72';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(dragBox.x, dragBox.y, dragBox.w, dragBox.h);
+      }
+    };
+    img.src = pageImg.src;
+  }, [pageImg, boxesByPage, pageIdx, dragBox]);
+
+  const getCoords = (e) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvasRef.current.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvasRef.current.height,
+    };
+  };
+
+  const exportRedactedPdf = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const src = await pdfjsLib.getDocument({ data: buf }).promise;
+      const outDoc = await PDFDocument.create();
+      for (let i = 1; i <= src.numPages; i++) {
+        const page = await src.getPage(i);
+        const origVp = page.getViewport({ scale: 1.0 });
+        const vp = page.getViewport({ scale: 1.25 });
+        const c = document.createElement('canvas');
+        c.width = vp.width;
+        c.height = vp.height;
+        const ctx = c.getContext('2d');
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+        // Permanently burn black redactions into pixels
+        ctx.fillStyle = '#000000';
+        (boxesByPage[i - 1] || []).forEach((b) => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+        const pngBlob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+        const embedded = await outDoc.embedJpg(await pngBlob.arrayBuffer());
+        const outPage = outDoc.addPage([origVp.width, origVp.height]);
+        outPage.drawImage(embedded, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+      }
+      const outBytes = await outDoc.save();
+      downloadBlob(new Blob([outBytes], { type: 'application/pdf' }), `${file.name.replace(/\.pdf$/i, '')}-redacted.pdf`);
+      onStatus?.('Exported flattened redacted PDF (underlying text permanently stripped)');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="jk-panel-stack">
+      <div className="jk-dropzone" onClick={() => inputRef.current?.click()}>
+        <input ref={inputRef} type="file" accept=".pdf" hidden onChange={(e) => {
+          const f = e.target.files[0];
+          if (f) { setFile(f); setBoxesByPage({}); onFileRecord?.(f); renderPagePreview(f, 0); }
+        }} />
+        <Upload size={28} className="jk-drop-icon" />
+        <h3>{file ? file.name : 'Drop a PDF to securely redact & flatten'}</h3>
+        <p>Draw opaque black redaction boxes and raster-flatten every page so hidden text cannot be copied or recovered</p>
+        <div className="jk-row-actions">
+          <button type="button" className="jk-btn-secondary">Select PDF</button>
+          <button type="button" className="jk-btn-secondary" onClick={async (e) => {
+            e.stopPropagation();
+            const f = await generateSamplePdfFile('confidential-doc.pdf');
+            setFile(f); setBoxesByPage({}); onFileRecord?.(f); renderPagePreview(f, 0);
+          }}>Try Sample PDF</button>
+        </div>
+      </div>
+
+      {pageImg && (
+        <>
+          <div className="jk-row-actions">
+            <button className="jk-btn-secondary" disabled={pageIdx <= 0} onClick={() => renderPagePreview(file, pageIdx - 1)}>Prev Page</button>
+            <span className="jk-meta-tag">Page {pageIdx + 1} / {pageCount}</span>
+            <button className="jk-btn-secondary" disabled={pageIdx >= pageCount - 1} onClick={() => renderPagePreview(file, pageIdx + 1)}>Next Page</button>
+            <button className="jk-btn-secondary" onClick={() => setBoxesByPage((prev) => ({ ...prev, [pageIdx]: (prev[pageIdx] || []).slice(0, -1) }))}>Undo Box</button>
+            <button className="jk-btn-secondary" onClick={() => setBoxesByPage((prev) => ({ ...prev, [pageIdx]: [] }))}>Clear Page</button>
+            <button className="jk-btn-primary" disabled={busy} onClick={exportRedactedPdf}>
+              <Download size={14} /> {busy ? 'Flattening...' : 'Export Flattened Redacted PDF'}
+            </button>
+          </div>
+          <div className="jk-preview-box" style={{ overflow: 'auto', padding: 14 }}>
+            <canvas
+              ref={canvasRef}
+              style={{ maxWidth: '100%', height: 'auto', cursor: 'crosshair', borderRadius: 6 }}
+              onMouseDown={(e) => {
+                const pt = getCoords(e);
+                setDragBox({ startX: pt.x, startY: pt.y, x: pt.x, y: pt.y, w: 0, h: 0 });
+              }}
+              onMouseMove={(e) => {
+                if (!dragBox) return;
+                const pt = getCoords(e);
+                setDragBox({
+                  ...dragBox,
+                  x: Math.min(dragBox.startX, pt.x),
+                  y: Math.min(dragBox.startY, pt.y),
+                  w: Math.abs(pt.x - dragBox.startX),
+                  h: Math.abs(pt.y - dragBox.startY),
+                });
+              }}
+              onMouseUp={() => {
+                if (!dragBox) return;
+                if (dragBox.w > 4 && dragBox.h > 4) {
+                  setBoxesByPage((prev) => ({
+                    ...prev,
+                    [pageIdx]: [...(prev[pageIdx] || []), { x: dragBox.x, y: dragBox.y, w: dragBox.w, h: dragBox.h }],
+                  }));
+                }
+                setDragBox(null);
+              }}
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+

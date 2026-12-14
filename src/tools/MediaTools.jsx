@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import JSZip from 'jszip';
-import { Upload, Download, Play, Square, Camera, Video, Mic, Monitor } from 'lucide-react';
+import { Upload, Download, Play, Square, Camera, Video, Mic, Monitor, Sparkles, Volume2, X } from 'lucide-react';
 import { downloadBlob, formatBytes } from '../utils/storage';
 import { encodeAnimatedGif } from '../utils/gifEncoder';
 import { generateSampleAudioFile } from '../utils/sampleGenerators';
@@ -553,32 +553,239 @@ export function MediaVideoTool({ initialFile, onFileRecord, onStatus }) {
   );
 }
 
-// ─── 4. Video Editor (Trim, Speed, Rotate/Flip, Resize, Mute -> WebM) ────────
-export function MediaVideoEditorTool({ initialFile, onStatus }) {
+// ─── 4. Video Editor (Timeline Trim, Speed, Rotate/Flip, Aspect Crop, Filters, Snap, Extract Audio -> WebM) ──
+const VIDEO_ASPECT_RATIOS = {
+  original: null,
+  '16:9': 16 / 9,
+  '9:16': 9 / 16,
+  '1:1': 1,
+  '4:3': 4 / 3,
+};
+
+function computeVideoCropRect(srcW, srcH, aspectKey) {
+  const ratio = VIDEO_ASPECT_RATIOS[aspectKey];
+  if (!ratio) return { sx: 0, sy: 0, sw: srcW, sh: srcH };
+  const srcRatio = srcW / srcH;
+  if (srcRatio > ratio) {
+    const sw = Math.round(srcH * ratio);
+    return { sx: Math.round((srcW - sw) / 2), sy: 0, sw, sh: srcH };
+  }
+  const sh = Math.round(srcW / ratio);
+  return { sx: 0, sy: Math.round((srcH - sh) / 2), sw: srcW, sh };
+}
+
+async function generateSampleVideoFile() {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 360;
+  const ctx = c.getContext('2d');
+  const stream = c.captureStream(30);
+
+  let audioCtx = null;
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const dest = audioCtx.createMediaStreamDestination();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(330, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(523.25, audioCtx.currentTime + 2);
+    osc.frequency.exponentialRampToValueAtTime(392, audioCtx.currentTime + 4);
+    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 4);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 4);
+    dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+  } catch { /* video-only sample fallback */ }
+
+  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+  const mr = new MediaRecorder(stream, { mimeType });
+  const chunks = [];
+  mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+
+  return new Promise((resolve) => {
+    mr.onstop = () => {
+      if (audioCtx) audioCtx.close().catch(() => {});
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      resolve(new File([blob], 'sample-clip.webm', { type: 'video/webm' }));
+    };
+    mr.start();
+    const totalMs = 4000;
+    const t0 = performance.now();
+    const draw = (now) => {
+      const elapsed = now - t0;
+      const p = Math.min(1, elapsed / totalMs);
+      const grad = ctx.createLinearGradient(0, 0, c.width, c.height);
+      grad.addColorStop(0, `hsl(${220 + p * 80}, 70%, 18%)`);
+      grad.addColorStop(1, `hsl(${280 + p * 60}, 65%, 28%)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      // Animated motion orbs
+      for (let i = 0; i < 4; i++) {
+        const ang = p * Math.PI * 2 + i * 1.57;
+        const x = c.width / 2 + Math.cos(ang) * 165;
+        const y = c.height / 2 + Math.sin(ang * 1.3) * 85;
+        ctx.beginPath();
+        ctx.arc(x, y, 28 + i * 5, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(${(i * 75 + p * 180) % 360}, 85%, 65%, 0.42)`;
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 30px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CutOutAI Video Studio', c.width / 2, c.height / 2 - 8);
+      ctx.font = '500 16px monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      ctx.fillText(`LOCAL TIMELINE SAMPLE · ${(elapsed / 1000).toFixed(2)}s / 4.00s`, c.width / 2, c.height / 2 + 24);
+
+      if (elapsed < totalMs) requestAnimationFrame(draw);
+      else mr.stop();
+    };
+    requestAnimationFrame(draw);
+  });
+}
+
+export function MediaVideoEditorTool({ initialFile, onFileRecord, onStatus }) {
+  const [sourceFile, setSourceFile] = useState(() => (initialFile?.type?.startsWith('video/') ? initialFile : null));
   const [videoUrl, setVideoUrl] = useState(() => (initialFile?.type?.startsWith('video/') ? URL.createObjectURL(initialFile) : null));
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(5);
+  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [rotate, setRotate] = useState(0);
   const [flipH, setFlipH] = useState(false);
+  const [flipV, setFlipV] = useState(false);
+  const [aspectCrop, setAspectCrop] = useState('original');
+  const [brightness, setBrightness] = useState(100);
+  const [contrast, setContrast] = useState(100);
+  const [grayscale, setGrayscale] = useState(0);
   const [mute, setMute] = useState(false);
   const [maxWidth, setMaxWidth] = useState(0);
   const [rendering, setRendering] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [generatingSample, setGeneratingSample] = useState(false);
+  const [extractingAudio, setExtractingAudio] = useState(false);
   const [outUrl, setOutUrl] = useState(null);
   const videoRef = useRef(null);
   const inputRef = useRef(null);
+  const cancelRenderRef = useRef(false);
+  const activeRecorderRef = useRef(null);
+  const previewClipRef = useRef(false);
+
+  const loadVideoFile = (f) => {
+    if (!f) return;
+    setSourceFile(f);
+    setVideoUrl(URL.createObjectURL(f));
+    setOutUrl(null);
+    setStartSec(0);
+    setProgress(0);
+    onFileRecord?.(f);
+    onStatus?.(`Loaded ${f.name}`);
+  };
+
+  const loadSampleVideo = async () => {
+    setGeneratingSample(true);
+    onStatus?.('Generating 4s local sample video...');
+    try {
+      const f = await generateSampleVideoFile();
+      loadVideoFile(f);
+    } finally {
+      setGeneratingSample(false);
+    }
+  };
+
+  const cssFilter = `brightness(${brightness}%) contrast(${contrast}%) grayscale(${grayscale}%)`;
+  const previewTransform = `rotate(${rotate}deg) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1})`;
+
+  const snapCurrentFrame = () => {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) return;
+    const { sx, sy, sw, sh } = computeVideoCropRect(v.videoWidth, v.videoHeight, aspectCrop);
+    const swap = rotate % 180 !== 0;
+    const c = document.createElement('canvas');
+    c.width = swap ? sh : sw;
+    c.height = swap ? sw : sh;
+    const ctx = c.getContext('2d');
+    ctx.filter = cssFilter;
+    ctx.translate(c.width / 2, c.height / 2);
+    ctx.rotate((rotate * Math.PI) / 180);
+    ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+    ctx.drawImage(v, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
+    c.toBlob((blob) => {
+      if (blob) downloadBlob(blob, `frame-${v.currentTime.toFixed(2)}s.png`);
+      onStatus?.(`Snapped frame at ${v.currentTime.toFixed(2)}s`);
+    }, 'image/png');
+  };
+
+  const extractAudioWav = async () => {
+    if (!sourceFile) return;
+    setExtractingAudio(true);
+    onStatus?.('Extracting trimmed audio track locally...');
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const decoded = await ctx.decodeAudioData(await sourceFile.arrayBuffer());
+      const sr = decoded.sampleRate;
+      const s0 = Math.max(0, Math.floor(startSec * sr));
+      const s1 = Math.min(decoded.length, Math.floor(Math.min(endSec, decoded.duration) * sr));
+      const len = Math.max(1, s1 - s0);
+      const trimmed = ctx.createBuffer(decoded.numberOfChannels, len, sr);
+      for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+        trimmed.getChannelData(ch).set(decoded.getChannelData(ch).subarray(s0, s0 + len));
+      }
+      const wavBlob = encodeWav(trimmed);
+      downloadBlob(wavBlob, `${sourceFile.name.replace(/\.[^.]+$/, '')}-audio.wav`);
+      await ctx.close();
+      onStatus?.('Extracted WAV audio track');
+    } catch {
+      onStatus?.('This video has no decodable audio track in the browser');
+    } finally {
+      setExtractingAudio(false);
+    }
+  };
+
+  const previewTrimmedClip = async () => {
+    const v = videoRef.current;
+    if (!v || !duration) return;
+    previewClipRef.current = true;
+    v.currentTime = Math.max(0, Math.min(startSec, duration));
+    v.playbackRate = speed;
+    v.muted = mute;
+    try { await v.play(); } catch { /* autoplay guard */ }
+  };
+
+  const cancelRender = () => {
+    cancelRenderRef.current = true;
+    const v = videoRef.current;
+    if (v) v.pause();
+    if (activeRecorderRef.current && activeRecorderRef.current.state !== 'inactive') {
+      activeRecorderRef.current.stop();
+    }
+    setRendering(false);
+    setProgress(0);
+    onStatus?.('Cancelled video export');
+  };
 
   const renderWebm = async () => {
     const v = videoRef.current;
     if (!v || !duration) return;
+    const clampedStart = Math.max(0, Math.min(startSec, duration));
+    const clampedEnd = Math.max(clampedStart + 0.1, Math.min(endSec, duration));
+    cancelRenderRef.current = false;
+    previewClipRef.current = false;
     setRendering(true);
+    setProgress(0);
     setOutUrl(null);
     onStatus?.('Rendering video locally...');
 
+    const { sx, sy, sw, sh } = computeVideoCropRect(v.videoWidth, v.videoHeight, aspectCrop);
     const swap = rotate % 180 !== 0;
-    let w = swap ? v.videoHeight : v.videoWidth;
-    let h = swap ? v.videoWidth : v.videoHeight;
+    let w = swap ? sh : sw;
+    let h = swap ? sw : sh;
     if (maxWidth > 0 && w > maxWidth) {
       const s = maxWidth / w;
       w = Math.round(w * s);
@@ -595,83 +802,262 @@ export function MediaVideoEditorTool({ initialFile, onStatus }) {
       } catch { /* fallback video-only */ }
     }
 
-    const mr = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+    const mr = new MediaRecorder(stream, { mimeType });
+    activeRecorderRef.current = mr;
     const chunks = [];
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mr.onstop = () => {
-      setOutUrl(URL.createObjectURL(new Blob(chunks, { type: 'video/webm' })));
+      activeRecorderRef.current = null;
+      if (!cancelRenderRef.current && chunks.length) {
+        setOutUrl(URL.createObjectURL(new Blob(chunks, { type: 'video/webm' })));
+        setProgress(100);
+        onStatus?.('Exported WebM video');
+      }
       setRendering(false);
-      onStatus?.('Exported WebM video');
     };
 
-    v.currentTime = startSec;
+    v.currentTime = clampedStart;
     v.playbackRate = speed;
     v.muted = true;
     await v.play();
     mr.start();
 
+    const span = Math.max(0.1, clampedEnd - clampedStart);
     const drawLoop = () => {
-      if (v.currentTime >= Math.min(endSec, duration) || v.paused || v.ended) {
+      if (cancelRenderRef.current) return;
+      if (v.currentTime >= clampedEnd || v.paused || v.ended) {
         v.pause();
-        mr.stop();
+        if (mr.state !== 'inactive') mr.stop();
         return;
       }
+      setProgress(Math.min(99, Math.round(((v.currentTime - clampedStart) / span) * 100)));
       ctx.save();
       ctx.clearRect(0, 0, w, h);
+      ctx.filter = cssFilter;
       ctx.translate(w / 2, h / 2);
       ctx.rotate((rotate * Math.PI) / 180);
-      ctx.scale(flipH ? -1 : 1, 1);
+      ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
       const dw = swap ? h : w, dh = swap ? w : h;
-      ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh);
+      ctx.drawImage(v, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
       ctx.restore();
       requestAnimationFrame(drawLoop);
     };
     drawLoop();
   };
 
+  const startPct = duration > 0 ? Math.max(0, Math.min(100, (startSec / duration) * 100)) : 0;
+  const endPct = duration > 0 ? Math.max(startPct, Math.min(100, (endSec / duration) * 100)) : 100;
+  const curPct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
+  const clipDuration = Math.max(0, Math.min(endSec, duration) - startSec);
+
   return (
     <div className="jk-panel-stack">
-      <input ref={inputRef} type="file" accept="video/*" hidden onChange={(e) => e.target.files[0] && setVideoUrl(URL.createObjectURL(e.target.files[0]))} />
-      <button className="jk-btn-primary" style={{ width: 'fit-content' }} onClick={() => inputRef.current?.click()}><Upload size={14} /> Open Video</button>
+      <input ref={inputRef} type="file" accept="video/*" hidden onChange={(e) => e.target.files?.[0] && loadVideoFile(e.target.files[0])} />
+      <div className="jk-row-actions">
+        <button className="jk-btn-primary" onClick={() => inputRef.current?.click()}><Upload size={14} /> Open Video</button>
+        <button className="jk-btn-secondary" disabled={generatingSample} onClick={loadSampleVideo}>
+          <Sparkles size={14} /> {generatingSample ? 'Creating Sample...' : 'Try Sample Video'}
+        </button>
+        {sourceFile && (
+          <span className="jk-muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+            {sourceFile.name} · {formatBytes(sourceFile.size)}
+          </span>
+        )}
+      </div>
+
       {videoUrl && (
         <>
-          <video
-            ref={videoRef}
-            controls
-            src={videoUrl}
-            style={{ maxHeight: 300, borderRadius: 12 }}
-            onLoadedMetadata={(e) => {
-              const d = e.currentTarget.duration;
-              setDuration(d);
-              setEndSec(Number(Math.min(d, 10).toFixed(2)));
-            }}
-          />
+          <div style={{ background: '#0b0b0d', borderRadius: 12, padding: 12, display: 'flex', justifyContent: 'center', overflow: 'hidden' }}>
+            <video
+              ref={videoRef}
+              controls
+              src={videoUrl}
+              style={{
+                maxHeight: 320,
+                maxWidth: '100%',
+                borderRadius: 8,
+                filter: cssFilter,
+                transform: previewTransform,
+                transition: 'transform 0.15s ease',
+              }}
+              onLoadedMetadata={(e) => {
+                const d = e.currentTarget.duration;
+                setDuration(d);
+                setStartSec(0);
+                setEndSec(Number(d.toFixed(2)));
+              }}
+              onTimeUpdate={(e) => {
+                const t = e.currentTarget.currentTime;
+                setCurrentTime(t);
+                if (previewClipRef.current && t >= Math.min(endSec, duration)) {
+                  e.currentTarget.pause();
+                  previewClipRef.current = false;
+                }
+              }}
+            />
+          </div>
+
+          {/* Visual Interactive Timeline Bar */}
+          <div className="jk-card-box" style={{ padding: 12 }}>
+            <div className="jk-row-actions" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+              <span className="jk-mini-label" style={{ margin: 0 }}>
+                Timeline Trim · Clip: {(clipDuration / speed).toFixed(2)}s (source {clipDuration.toFixed(2)}s)
+              </span>
+              <div className="jk-row-actions">
+                <button className="jk-chip-btn" onClick={() => {
+                  const t = Number(currentTime.toFixed(2));
+                  setStartSec(Math.min(t, Math.max(0, endSec - 0.1)));
+                }}>Set In ({currentTime.toFixed(1)}s)</button>
+                <button className="jk-chip-btn" onClick={() => {
+                  const t = Number(currentTime.toFixed(2));
+                  setEndSec(Math.max(t, Math.min(duration, startSec + 0.1)));
+                }}>Set Out ({currentTime.toFixed(1)}s)</button>
+                <button className="jk-chip-btn" onClick={previewTrimmedClip}><Play size={12} /> Preview Clip</button>
+              </div>
+            </div>
+            <div
+              role="slider"
+              aria-label="Video timeline"
+              aria-valuemin={0}
+              aria-valuemax={duration}
+              aria-valuenow={currentTime}
+              tabIndex={0}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                if (videoRef.current && duration) {
+                  videoRef.current.currentTime = pct * duration;
+                  setCurrentTime(pct * duration);
+                }
+              }}
+              style={{
+                position: 'relative',
+                height: 30,
+                borderRadius: 8,
+                background: 'var(--surface-2)',
+                border: '1px solid var(--edge)',
+                cursor: 'pointer',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: `${startPct}%`,
+                  width: `${Math.max(0.5, endPct - startPct)}%`,
+                  background: 'color-mix(in srgb, var(--accent) 28%, transparent)',
+                  borderLeft: '3px solid var(--accent)',
+                  borderRight: '3px solid var(--accent)',
+                }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: `${curPct}%`,
+                  width: 2,
+                  background: '#ef4444',
+                }}
+              />
+            </div>
+            <div className="jk-controls-row" style={{ marginTop: 10 }}>
+              <div className="jk-control-group">
+                <label>Start (s)</label>
+                <input type="number" step="0.1" min={0} max={duration} className="jk-input" value={startSec} onChange={(e) => setStartSec(Math.max(0, Number(e.target.value)))} />
+              </div>
+              <div className="jk-control-group">
+                <label>End (s) / {duration.toFixed(2)}s</label>
+                <input type="number" step="0.1" min={0} max={duration} className="jk-input" value={endSec} onChange={(e) => setEndSec(Math.min(duration || 999, Number(e.target.value)))} />
+              </div>
+              <div className="jk-control-group">
+                <label>Aspect Crop</label>
+                <select className="jk-select" value={aspectCrop} onChange={(e) => setAspectCrop(e.target.value)}>
+                  <option value="original">Original</option>
+                  <option value="16:9">16:9 Landscape</option>
+                  <option value="9:16">9:16 Vertical / Reels</option>
+                  <option value="1:1">1:1 Square</option>
+                  <option value="4:3">4:3 Classic</option>
+                </select>
+              </div>
+              <div className="jk-control-group">
+                <label>Resize Width</label>
+                <select className="jk-select" value={maxWidth} onChange={(e) => setMaxWidth(Number(e.target.value))}>
+                  <option value={0}>Original</option>
+                  <option value={480}>480 px</option>
+                  <option value={720}>720 px</option>
+                  <option value={1280}>1280 px</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Speed, Transform & Color Adjustments */}
+          <div className="jk-row-actions">
+            <span className="jk-mini-label" style={{ margin: 0 }}>Speed:</span>
+            {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((sp) => (
+              <button
+                key={sp}
+                className={`jk-chip-btn ${speed === sp ? 'is-active' : ''}`}
+                onClick={() => {
+                  setSpeed(sp);
+                  if (videoRef.current) videoRef.current.playbackRate = sp;
+                }}
+              >
+                {sp}x
+              </button>
+            ))}
+          </div>
+
+          <div className="jk-row-actions">
+            <span className="jk-mini-label" style={{ margin: 0 }}>Rotate:</span>
+            {[0, 90, 180, 270].map((deg) => (
+              <button key={deg} className={`jk-chip-btn ${rotate === deg ? 'is-active' : ''}`} onClick={() => setRotate(deg)}>{deg}°</button>
+            ))}
+            <button className={`jk-chip-btn ${flipH ? 'is-active' : ''}`} onClick={() => setFlipH(!flipH)}>Flip H</button>
+            <button className={`jk-chip-btn ${flipV ? 'is-active' : ''}`} onClick={() => setFlipV(!flipV)}>Flip V</button>
+            <label className="jk-inline-label"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Mute Audio</label>
+          </div>
+
           <div className="jk-controls-row">
-            <div className="jk-control-group"><label>Start (s)</label><input type="number" step="0.1" className="jk-input" value={startSec} onChange={(e) => setStartSec(Number(e.target.value))} /></div>
-            <div className="jk-control-group"><label>End (s) / {duration.toFixed(1)}s</label><input type="number" step="0.1" className="jk-input" value={endSec} onChange={(e) => setEndSec(Number(e.target.value))} /></div>
-            <div className="jk-control-group"><label>Speed: {speed}x</label><input type="range" min={0.5} max={3} step={0.25} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} /></div>
             <div className="jk-control-group">
-              <label>Rotate</label>
-              <select className="jk-select" value={rotate} onChange={(e) => setRotate(Number(e.target.value))}>
-                {[0, 90, 180, 270].map((deg) => <option key={deg} value={deg}>{deg}°</option>)}
-              </select>
+              <label>Brightness: {brightness}%</label>
+              <input type="range" min={50} max={150} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} />
             </div>
             <div className="jk-control-group">
-              <label>Resize Width</label>
-              <select className="jk-select" value={maxWidth} onChange={(e) => setMaxWidth(Number(e.target.value))}>
-                <option value={0}>Original</option>
-                <option value={480}>480 px</option>
-                <option value={720}>720 px</option>
-                <option value={1280}>1280 px</option>
-              </select>
+              <label>Contrast: {contrast}%</label>
+              <input type="range" min={50} max={150} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} />
+            </div>
+            <div className="jk-control-group">
+              <label>Grayscale: {grayscale}%</label>
+              <input type="range" min={0} max={100} value={grayscale} onChange={(e) => setGrayscale(Number(e.target.value))} />
             </div>
           </div>
+
+          {/* Export Progress Bar */}
+          {rendering && (
+            <div className="jk-card-box" style={{ padding: 10 }}>
+              <div className="jk-row-actions" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                <span style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)' }}>Encoding WebM locally... {progress}%</span>
+                <button className="jk-chip-btn" onClick={cancelRender}><X size={12} /> Cancel</button>
+              </div>
+              <div style={{ height: 8, borderRadius: 4, background: 'var(--surface-2)', overflow: 'hidden' }}>
+                <div style={{ width: `${progress}%`, height: '100%', background: 'var(--accent)', transition: 'width 0.12s linear' }} />
+              </div>
+            </div>
+          )}
+
           <div className="jk-row-actions">
-            <label className="jk-inline-label"><input type="checkbox" checked={flipH} onChange={(e) => setFlipH(e.target.checked)} /> Flip Horizontal</label>
-            <label className="jk-inline-label"><input type="checkbox" checked={mute} onChange={(e) => setMute(e.target.checked)} /> Remove Audio (Mute)</label>
-          </div>
-          <div className="jk-row-actions">
-            <button className="jk-btn-primary" disabled={rendering} onClick={renderWebm}>{rendering ? 'Recording Output...' : 'Export Edited WebM'}</button>
+            <button className="jk-btn-primary" disabled={rendering} onClick={renderWebm}>
+              <Video size={14} /> {rendering ? `Exporting (${progress}%)...` : 'Export Edited WebM'}
+            </button>
+            <button className="jk-btn-secondary" onClick={snapCurrentFrame}><Camera size={14} /> Snap Frame (PNG)</button>
+            <button className="jk-btn-secondary" disabled={extractingAudio} onClick={extractAudioWav}>
+              <Volume2 size={14} /> {extractingAudio ? 'Extracting...' : 'Extract Audio (WAV)'}
+            </button>
             {outUrl && <a href={outUrl} download="edited-video.webm" className="jk-btn-success"><Download size={14} /> Download WebM</a>}
           </div>
           {outUrl && <video controls src={outUrl} style={{ maxHeight: 260, borderRadius: 10 }} />}
